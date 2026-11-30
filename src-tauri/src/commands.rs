@@ -858,6 +858,56 @@ pub fn get_launcher_info() -> serde_json::Value {
     }
 }
 
+/// Windows shortcuts can survive an update or install path change and then
+/// Windows prompts to delete them on every boot. Repair any existing Riff
+/// shortcut instead of letting the broken target linger.
+#[cfg(target_os = "windows")]
+pub(crate) fn repair_launcher_shortcuts() {
+    let exe = match std::env::current_exe() {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    let appdata = std::env::var("APPDATA").unwrap_or_default();
+    if appdata.is_empty() {
+        return;
+    }
+    let programs = std::path::PathBuf::from(&appdata).join("Microsoft\\Windows\\Start Menu\\Programs");
+    let user_profile = std::env::var("USERPROFILE").unwrap_or_default();
+    let public_profile = std::env::var("PUBLIC").unwrap_or_default();
+    let mut candidates = vec![
+        programs.join("Riff Rust.lnk"),
+        programs.join("Startup\\Riff Rust.lnk"),
+    ];
+    if !user_profile.is_empty() {
+        candidates.push(std::path::PathBuf::from(&user_profile).join("Desktop\\Riff Rust.lnk"));
+    }
+    if !public_profile.is_empty() {
+        candidates.push(std::path::PathBuf::from(&public_profile).join("Desktop\\Riff Rust.lnk"));
+    }
+    for shortcut in candidates {
+        if !shortcut.exists() {
+            continue;
+        }
+        let script = format!(
+            "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.IconLocation='{},0';$s.Description='Riff Rust - music player';$s.Save()",
+            shortcut.display(),
+            exe.display(),
+            exe.display()
+        );
+        let mut cmd = std::process::Command::new("powershell");
+        cmd.args(["-NoProfile", "-Command", &script]);
+        crate::util::hide_console(&mut cmd);
+        match cmd.output() {
+            Ok(o) if o.status.success() => util::log_line("INFO", &format!("repaired shortcut {}", shortcut.display())),
+            Ok(o) => util::log_line("WARN", &format!("shortcut repair failed for {}: {}", shortcut.display(), String::from_utf8_lossy(&o.stderr))),
+            Err(e) => util::log_line("WARN", &format!("shortcut repair failed for {}: {e}", shortcut.display())),
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn repair_launcher_shortcuts() {}
+
 #[tauri::command]
 pub fn install_launcher() -> serde_json::Value {
     let ok = do_install_launcher();

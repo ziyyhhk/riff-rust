@@ -344,6 +344,7 @@ fn add_shortcut_plugin(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     util::ensure_dirs();
+    commands::repair_launcher_shortcuts();
     let cache_freed = util::prune_cache_limit();
     if cache_freed > 0 {
         util::log_line(

@@ -2,7 +2,7 @@
 // Injects its own modal DOM at runtime; styles live in updater.css.
 // Does not touch the existing update sheet in app.js/index.html.
 // Bridge: window.electronAPI (see electron-shim.js). Rust side:
-//   get_app_version() -> "0.1.28"
+//   get_app_version() -> "0.1.29"
 //   check_for_updates() -> { available: false } today (stub, no feed wired),
 //     so we also accept richer shapes and fall back to the GitHub releases
 //     API exactly like app.js's checkDirectFromRenderer does.
@@ -28,8 +28,8 @@
 
   // Short, honest changelog bullets for recent releases (from docs/releases).
   const CHANGELOG = {
-    '0.1.28': [
-      'One memory trim after 45 seconds of real idle, so visible idle stays lower without repeated spikes.',
+    '0.1.29': [
+      'Broken Riff shortcut files are repaired on startup, so Windows stops asking to delete them after a reboot.',
       'No features changed in this release.'
     ],
     '0.1.22': [
