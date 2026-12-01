@@ -17107,3 +17107,13 @@ body:not(.is-playing):not(.mini-lyrics-on) .sp-playing-bars .sp-bars-anim,
 body:not(.is-playing):not(.mini-lyrics-on) .sb-lucky-pill-btn {
   animation: none !important;
 }
+
+/* Lyrics performance: avoid per-line blur layers while the panel is open. */
+.lyric-line,
+.lyric-line:not(.active) {
+  filter: none !important;
+  will-change: auto !important;
+}
+.right-panel-header-actions {
+  backdrop-filter: none !important;
+}

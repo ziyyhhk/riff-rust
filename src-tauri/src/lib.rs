@@ -635,12 +635,9 @@ pub fn run() {
                     commands::flush_storage_shadow(state.inner());
                 }
             }
-            tauri::WindowEvent::Focused(focused) => {
+            tauri::WindowEvent::Focused(_focused) => {
                 if let Some(webview) = window.app_handle().get_webview_window("main") {
                     set_webview_memory_level(&webview);
-                }
-                if !focused {
-                    trim_working_sets();
                 }
             }
             _ => {}

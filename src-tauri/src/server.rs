@@ -1254,7 +1254,7 @@ async fn stream_info(State(state): State<Shared>, Query(q): Query<HashMap<String
         }
     }
 
-    let is_soundcloud =
+    let mut is_soundcloud =
         platform == "soundcloud" || url.to_ascii_lowercase().contains("soundcloud.com");
 
     // Album and Daily Mix rows created by the renderer use synthetic ids such as
@@ -1427,6 +1427,9 @@ async fn stream_info(State(state): State<Shared>, Query(q): Query<HashMap<String
                     );
                     id = vid.clone();
                     target = format!("https://www.youtube.com/watch?v={vid}");
+                    // It is a YouTube video now. Keep the SoundCloud-only lanes from
+                    // being applied to it (they produce undecodable streams).
+                    is_soundcloud = false;
                 } else {
                     util::log_line(
                         "WARN",

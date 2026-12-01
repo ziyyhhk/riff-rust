@@ -7945,6 +7945,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         el.nativeAudio.preload = 'auto';
         const onNativeAudioErrorOnce = () => {
+          if (track && track !== state.currentTrack) return;
           if (track) {
             delete track._preloadedStreamUrl;
             delete track._preloadedAt;
@@ -8056,6 +8057,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       el.nativeAudio.preload = 'auto';
 
       const onNativeAudioErrorOnce = () => {
+        if (track && track !== state.currentTrack) return;
         const cur = track || state.currentTrack;
         const canRecover = cur && !cur._gaveUp && cur.platform !== 'local' && ((cur._retryCount || 0) <= 2 || (state._streamRecoverCount || 0) < 2);
         if (canRecover) return;
@@ -8411,6 +8413,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function tagWrappedLyricRows(container) {
     if (!container || !container.clientHeight) return;
+    const containerW = container.clientWidth;
+    if (container._lastTagW === containerW) return;
+    container._lastTagW = containerW;
     const lines = container.querySelectorAll('.lyric-line');
     const updates = [];
     for (let i = 0; i < lines.length; i++) {
@@ -9402,22 +9407,25 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (el.nativeAudio) updateSyncedLyricsHighlight(el.nativeAudio.currentTime || 0);
   });
   if (window.ResizeObserver && el.lyricsContainer) {
-    let lastObservedH = 0;
     let lastObservedW = 0;
+    let lyricsResizeTimer = null;
     new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect;
-      const h = Math.round(rect?.height || el.lyricsContainer.clientHeight || 0);
       const w = Math.round(rect?.width || el.lyricsContainer.clientWidth || 0);
-      if (h <= 0 && w <= 0) {
-        lastObservedH = 0;
+      if (w <= 0) {
         lastObservedW = 0;
         return;
       }
-      if (Math.abs(h - lastObservedH) > 4 || Math.abs(w - lastObservedW) > 4) {
-        lastObservedH = h;
+      // Only width changes affect wrapping/cascade. Height changes during the
+      // panel slide used to trigger a forced layout on every animation frame.
+      if (Math.abs(w - lastObservedW) > 4) {
         lastObservedW = w;
-        updateLyricsPadding();
-        if (el.nativeAudio) updateSyncedLyricsHighlight(el.nativeAudio.currentTime || 0);
+        if (lyricsResizeTimer) clearTimeout(lyricsResizeTimer);
+        lyricsResizeTimer = setTimeout(() => {
+          lyricsResizeTimer = null;
+          updateLyricsPadding();
+          if (el.nativeAudio) updateSyncedLyricsHighlight(el.nativeAudio.currentTime || 0);
+        }, 120);
       }
     }).observe(el.lyricsContainer);
   }
@@ -10574,9 +10582,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     const n = lines.length;
     if (n === 0) return;
 
-    container.style.position = 'relative';
-
     const containerW = container.clientWidth;
+    const containerH = container.clientHeight || container.parentElement?.clientHeight || 400;
+    const a = activeIndex >= 0 ? Math.min(activeIndex, n - 1) : 0;
+    const cascadeSig = `${n}|${a}|${containerW}|${containerH}|${manualLyricsOffset}`;
+    if (!snap && container._lastCascadeSig === cascadeSig) return;
+    container._lastCascadeSig = cascadeSig;
+
     const heights = new Array(n);
     for (let i = 0; i < n; i++) {
       const line = lines[i];
@@ -10586,9 +10598,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       heights[i] = line._cachedH;
     }
     container._lastCascadeW = containerW;
-
-    const containerH = container.clientHeight || container.parentElement?.clientHeight || 400;
-    const a = activeIndex >= 0 ? Math.min(activeIndex, n - 1) : 0;
     const anchor = containerH * (CASCADE_CONFIG.anchorY / 100);
     const tvElement = el.tvKaraoke || document.getElementById('tv-karaoke');
     const isTvk = !!(state.isTvKaraokeOpen || (tvElement && tvElement.contains(container)));
@@ -13617,10 +13626,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       let d = null;
       cur._retryCount = (cur._retryCount || 0) + 1;
-      if (cur._retryCount > 2) {
+      if (cur._retryCount > 3) {
         cur._gaveUp = true;
         cur._unavailNotice = true;
-        recordFailedTrack(cur);
         state.isLoadingTrack = false;
         state.isPlaying = false;
         document.body.classList.remove('is-playing');
@@ -13702,7 +13710,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       cur._gaveUp = true;
       cur._unavailNotice = true;
-      recordFailedTrack(cur);
+      // Transient failures are not blacklisted; only the in-memory flags are set
+      // so a later retry or fresh session can still play the track.
       state.isLoadingTrack = false;
       state.isPlaying = false;
       document.body.classList.remove('is-playing');
@@ -23570,18 +23579,15 @@ function updateNavIndicator(animate) {
       el.btnToggleLyricsPanel.classList.toggle('active', state.isRightPanelOpen);
       if (state.isRightPanelOpen) {
         if (typeof showRpControls === 'function') showRpControls();
-        updateLyricsPadding();
         state.forceSnapLyrics = true;
         state.forceLyricsScroll = true;
         state.lastActiveLyricIdx = -1;
-        if (el.nativeAudio) updateSyncedLyricsHighlight(el.nativeAudio.currentTime || 0);
-        requestAnimationFrame(() => {
+        // One relayout after the panel finishes opening, not one per frame.
+        setTimeout(() => {
+          if (!state.isRightPanelOpen) return;
           updateLyricsPadding();
-          state.forceSnapLyrics = true;
-          state.forceLyricsScroll = true;
-          state.lastActiveLyricIdx = -1;
           if (el.nativeAudio) updateSyncedLyricsHighlight(el.nativeAudio.currentTime || 0);
-        });
+        }, 180);
       }
       setTimeout(resizeCanvases, 150);
     });
@@ -32656,8 +32662,8 @@ function bindCoverHoldZoom(wrapEl) {
   (function initUpdateUI() {
     const api = window.electronAPI;
     const $ = (id) => document.getElementById(id);
-    let currentAppVersion = '0.1.29';
-    const formatDisplayVer = (v) => (!v || v.startsWith('44.')) ? '0.1.29' : v;
+    let currentAppVersion = '0.1.30';
+    const formatDisplayVer = (v) => (!v || v.startsWith('44.')) ? '0.1.30' : v;
     if (api && api.getAppVersion) {
       api.getAppVersion().then((v) => {
         if (v) {
@@ -32740,7 +32746,7 @@ function bindCoverHoldZoom(wrapEl) {
       if (!manualUpdateCheck && rawVer && ignoredVer === rawVer) return;
 
       const displayVer = rawVer.endsWith('.0.0') ? ('v' + rawVer.slice(0, -4)) : (rawVer.endsWith('.0') ? ('v' + rawVer.slice(0, -2)) : ('v' + rawVer));
-      if (verEl) verEl.textContent = displayVer || 'v0.1.29';
+      if (verEl) verEl.textContent = displayVer || 'v0.1.30';
       if (timeEl) timeEl.textContent = formatRelativeReleaseTime(info?.publishedAt || info?.releaseDate || '');
 
       const { cleanText, bannerUrl } = parseGithubReleaseBodyAndBanner(info?.releaseNotes || '');
@@ -36097,7 +36103,7 @@ function bindCoverHoldZoom(wrapEl) {
       if (typeof showToast === 'function') showToast('No playlists to export', 'error');
       return;
     }
-    let appVer = '0.1.29';
+    let appVer = '0.1.30';
     try {
       if (window.electronAPI && window.electronAPI.getAppVersion) {
         const v = await window.electronAPI.getAppVersion();
@@ -38269,9 +38275,9 @@ function bindCoverHoldZoom(wrapEl) {
   // here. Those rows are playable now; drop the stale blocklist once instead of
   // silently hiding (or replacing) tracks in the user's albums.
   try {
-    if (localStorage.getItem('riff_failed_tracks_schema') !== '2') {
+    if (localStorage.getItem('riff_failed_tracks_schema') !== '3') {
       localStorage.removeItem(FAILED_TRACKS_KEY);
-      localStorage.setItem('riff_failed_tracks_schema', '2');
+      localStorage.setItem('riff_failed_tracks_schema', '3');
     }
   } catch (_) {}
 
