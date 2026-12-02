@@ -893,8 +893,8 @@ pub(crate) fn repair_launcher_shortcuts() {
         collect_riff_links(&std::path::PathBuf::from(programdata).join("Microsoft\\Windows\\Start Menu"), &mut candidates);
     }
     if let Ok(user_profile) = std::env::var("USERPROFILE") {
-        collect_riff_links(&std::path::PathBuf::from(user_profile).join("Desktop"), &mut candidates);
-        collect_riff_links(&std::path::PathBuf::from(user_profile).join("AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch"), &mut candidates);
+        collect_riff_links(&std::path::PathBuf::from(&user_profile).join("Desktop"), &mut candidates);
+        collect_riff_links(&std::path::PathBuf::from(&user_profile).join("AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch"), &mut candidates);
     }
     if let Ok(public_profile) = std::env::var("PUBLIC") {
         collect_riff_links(&std::path::PathBuf::from(public_profile).join("Desktop"), &mut candidates);
