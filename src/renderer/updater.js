@@ -32,9 +32,6 @@
       'Fixed build. This keeps the custom Riff Rust UI and your bug fixes.',
       'Not a port of upstream Riff v0.8.1 UI.'
     ],
-      'Windows can find Riff Rust by adding a proper App Paths registry entry and repairing every Riff shortcut.',
-      'Stream loading stays reliable with no permanent blacklist from temporary failures.'
-    ],
     '0.1.22': [
       'Smart Shuffle v2: its own sparkle button in the player, mini player and playlist header.',
       'Smart shuffle never repeats the same artist back to back and spreads the last few artists apart.',
