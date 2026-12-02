@@ -871,18 +871,33 @@ pub(crate) fn repair_launcher_shortcuts() {
     if appdata.is_empty() {
         return;
     }
-    let programs = std::path::PathBuf::from(&appdata).join("Microsoft\\Windows\\Start Menu\\Programs");
-    let user_profile = std::env::var("USERPROFILE").unwrap_or_default();
-    let public_profile = std::env::var("PUBLIC").unwrap_or_default();
-    let mut candidates = vec![
-        programs.join("Riff Rust.lnk"),
-        programs.join("Startup\\Riff Rust.lnk"),
-    ];
-    if !user_profile.is_empty() {
-        candidates.push(std::path::PathBuf::from(&user_profile).join("Desktop\\Riff Rust.lnk"));
+    fn collect_riff_links(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_riff_links(&path, out);
+            } else if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("lnk")).unwrap_or(false) {
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if name.to_ascii_lowercase().contains("riff") {
+                    out.push(path);
+                }
+            }
+        }
     }
-    if !public_profile.is_empty() {
-        candidates.push(std::path::PathBuf::from(&public_profile).join("Desktop\\Riff Rust.lnk"));
+
+    let mut candidates = Vec::new();
+    let appdata_path = std::path::PathBuf::from(&appdata);
+    collect_riff_links(&appdata_path.join("Microsoft\\Windows\\Start Menu"), &mut candidates);
+    if let Ok(programdata) = std::env::var("PROGRAMDATA") {
+        collect_riff_links(&std::path::PathBuf::from(programdata).join("Microsoft\\Windows\\Start Menu"), &mut candidates);
+    }
+    if let Ok(user_profile) = std::env::var("USERPROFILE") {
+        collect_riff_links(&std::path::PathBuf::from(user_profile).join("Desktop"), &mut candidates);
+        collect_riff_links(&std::path::PathBuf::from(user_profile).join("AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch"), &mut candidates);
+    }
+    if let Ok(public_profile) = std::env::var("PUBLIC") {
+        collect_riff_links(&std::path::PathBuf::from(public_profile).join("Desktop"), &mut candidates);
     }
     for shortcut in candidates {
         if !shortcut.exists() {
