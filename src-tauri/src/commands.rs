@@ -871,6 +871,19 @@ pub(crate) fn repair_launcher_shortcuts() {
     if appdata.is_empty() {
         return;
     }
+    // App Paths makes Windows Search and Run find the app by executable name
+    // even when the Start Menu index has not caught up with the install.
+    let parent = exe.parent().unwrap_or(&exe).display().to_string();
+    let app_paths = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\riff-rust.exe";
+    let reg_script = format!(
+        "New-Item -Path '{}' -Force | Out-Null; Set-ItemProperty -Path '{}' -Name '(default)' -Value '{}'; Set-ItemProperty -Path '{}' -Name 'Path' -Value '{}'",
+        app_paths, app_paths, exe.display(), app_paths, parent
+    );
+    let mut reg = std::process::Command::new("powershell");
+    reg.args(["-NoProfile", "-Command", &reg_script]);
+    crate::util::hide_console(&mut reg);
+    let _ = reg.output();
+
     fn collect_riff_links(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         let Ok(entries) = fs::read_dir(dir) else { return };
         for entry in entries.flatten() {

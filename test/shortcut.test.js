@@ -11,5 +11,6 @@ test('startup repairs Windows launcher shortcuts', () => {
   assert.ok(commands.includes('pub(crate) fn repair_launcher_shortcuts()'));
   assert.ok(commands.includes('collect_riff_links('));
   assert.ok(commands.includes('Microsoft\\\\Windows\\\\Start Menu'));
-  assert.ok(commands.includes('$s.TargetPath='));
+  assert.ok(commands.includes('App Paths\\\\riff-rust.exe'));
+  assert.ok(commands.includes("Name '(default)'"));
 });
