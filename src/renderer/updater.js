@@ -2,7 +2,7 @@
 // Injects its own modal DOM at runtime; styles live in updater.css.
 // Does not touch the existing update sheet in app.js/index.html.
 // Bridge: window.electronAPI (see electron-shim.js). Rust side:
-//   get_app_version() -> "0.1.32"
+//   get_app_version() -> "0.1.33"
 //   check_for_updates() -> { available: false } today (stub, no feed wired),
 //     so we also accept richer shapes and fall back to the GitHub releases
 //     API exactly like app.js's checkDirectFromRenderer does.
@@ -28,7 +28,10 @@
 
   // Short, honest changelog bullets for recent releases (from docs/releases).
   const CHANGELOG = {
-    '0.1.32': [
+    '0.1.33': [
+      'Fixed build. This keeps the custom Riff Rust UI and your bug fixes.',
+      'Not a port of upstream Riff v0.8.1 UI.'
+    ],
       'Windows can find Riff Rust by adding a proper App Paths registry entry and repairing every Riff shortcut.',
       'Stream loading stays reliable with no permanent blacklist from temporary failures.'
     ],
