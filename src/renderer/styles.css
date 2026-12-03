@@ -13764,11 +13764,11 @@ body.perf .sb-home-banner-Action {
   border-radius: 8px !important;
 }
 .sb-lib-cover.liked-grad {
-  background: linear-gradient(135deg, var(--md-sys-color-primary) 0%, color-mix(in srgb, var(--md-sys-color-primary) 52%, #ffffff) 100%) !important;
+  background: var(--liked-cover-img, linear-gradient(135deg, var(--md-sys-color-primary) 0%, color-mix(in srgb, var(--md-sys-color-primary) 52%, #ffffff) 100%)) center / cover no-repeat !important;
   color: var(--md-sys-color-on-primary) !important;
 }
 .sb-lib-cover.local-grad {
-  background: color-mix(in srgb, var(--md-sys-color-primary) 22%, var(--md-sys-color-surface-container-highest));
+  background: var(--local-cover-img, color-mix(in srgb, var(--md-sys-color-primary) 22%, var(--md-sys-color-surface-container-highest))) center / cover no-repeat;
   color: var(--md-sys-color-primary);
 }
 .sb-lib-info {
@@ -14755,8 +14755,8 @@ body.perf .tg-pat-meme.switching {
   border: none !important;
 }
 
-.favorites-heart-cover { background: linear-gradient(135deg, #450af5 0%, #7c5cff 55%, #b8a5ff 100%) !important; display: flex !important; align-items: center !important; justify-content: center !important; border: none !important; outline: none !important; box-shadow: none !important; }
-.local-cloud-cover { background: #000000 !important; border: none !important; outline: none !important; box-shadow: none !important; display: flex !important; align-items: center !important; justify-content: center !important; }
+.favorites-heart-cover { background: var(--liked-cover-img, url("../../assets/liked.png")) center / cover no-repeat !important; display: flex !important; align-items: center !important; justify-content: center !important; border: none !important; outline: none !important; box-shadow: none !important; }
+.local-cloud-cover { background: var(--local-cover-img, url("../../assets/local.png")) center / cover no-repeat !important; border: none !important; outline: none !important; box-shadow: none !important; display: flex !important; align-items: center !important; justify-content: center !important; }
 .favorites-playlist-label { font-size: 13px; font-weight: 600; color: var(--md-sys-color-on-surface); }
 #favorites-hero-title { font-family: "VAGRoundedLTCYR-Black", var(--font-family) !important; font-size: clamp(2.4rem, 4.5vw, 4rem) !important; font-weight: 800; line-height: 1.05; margin: 0; }
 #local-hero-title { font-family: "VAGRoundedLTCYR-Black", var(--font-family) !important; font-size: clamp(2.4rem, 4.5vw, 4rem) !important; font-weight: 800; line-height: 1.05; margin: 0; }

@@ -33,6 +33,9 @@ The Electron main process and Node server were replaced with Rust.
   cache job and gets a guaranteed local MP3 where WebView2 cannot decode AAC.
   The single-flight cache join is capped at 15 s (was 60 s). Regression tripwires
   added to `test/playback-fixes.test.js`.
+- ✅ Upstream v0.8.1 cover art: the new Liked Songs and Local Files covers are
+  bundled (`assets/liked.png`, `assets/local.png`) and used via `--liked-cover-img`
+  / `--local-cover-img` variables so themes can still override them.
 - ✅ Upstream v0.8.1 search/sort port: `src/renderer/search-text.js` (`normalizeSearch` with
   NFKD/diacritic/Arabic folding, `tokenizeSearch`) and 11 sort modes in `track-sort.js`
   (title/album/plays/duration on top of the 3 existing ones), plus the upstream regression
