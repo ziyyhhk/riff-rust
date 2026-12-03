@@ -24,6 +24,15 @@ The Electron main process and Node server were replaced with Rust.
 ## What works today (v0.1.19)
 
 - ✅ Same UI (styles.css, index.html, app.js, themes, assets)
+- ✅ Non-blocking stream resolution (fast-play fix): `/api/stream-info` returns the
+  resolved proxy URL immediately and warms `tracks/<id>.mp3` in a background thread,
+  matching upstream v0.8.1's `sendStreamResponse`. Previously the request waited for
+  a whole-track ranged download + ffmpeg transcode before the renderer could call
+  `play()`, which made first plays of uncached songs hang for many seconds. The
+  renderer's existing decode-failure retry (`forceYtDlp=1`) still joins the in-flight
+  cache job and gets a guaranteed local MP3 where WebView2 cannot decode AAC.
+  The single-flight cache join is capped at 15 s (was 60 s). Regression tripwires
+  added to `test/playback-fixes.test.js`.
 - ✅ Upstream v0.8.1 search/sort port: `src/renderer/search-text.js` (`normalizeSearch` with
   NFKD/diacritic/Arabic folding, `tokenizeSearch`) and 11 sort modes in `track-sort.js`
   (title/album/plays/duration on top of the 3 existing ones), plus the upstream regression

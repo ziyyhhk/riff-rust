@@ -778,12 +778,17 @@ fn ensure_mp3_cached(resolved_id: &str, page_target: &str, stream_url: &str) -> 
             // competing download (the winner takes ~10-30 s worst case, far
             // more than the old 20 s timeout that forced players to fall back
             // to an undecodable stream).
-            for _ in 0..600 {
+            // Cap the join: an old 60 s wait could hold a foreground play request
+            // hostage when a background prefetch stalled. 15 s still covers the
+            // normal ranged-download + ffmpeg job, but a stuck worker now fails
+            // fast and lets the resolve path fall back to a proxied stream.
+            for _ in 0..150 {
                 if target.is_file() {
                     return Some(target);
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
+            util::log_line("WARN", &format!("cache join timed out for {resolved_id}"));
             return target.is_file().then_some(target);
         }
     };
@@ -1499,35 +1504,14 @@ async fn stream_info(State(state): State<Shared>, Query(q): Query<HashMap<String
         };
         if let Some(direct_url) = direct_url {
             let resolved_id = id.clone();
-            // WebView2 on this machine can't decode AAC/m4a (code=4), so handing
-            // it the raw proxy URL just forces a 15–60 s decode-failure recovery.
-            // Transcode to a guaranteed MP3 synchronously instead (ranged
-            // download ~1–2 s + ffmpeg); fall back to the proxy URL if that fails.
-            let tid = resolved_id.clone();
-            let page = target.clone();
-            let url = direct_url.clone();
-            let mp3 = tokio::task::spawn_blocking(move || {
-                ensure_mp3_cached(&tid, &page, &url)
-            })
-            .await;
-            if let Ok(Some(_)) = mp3 {
-                let port = state.server_port;
-                let payload = json!({
-                    "success": true,
-                    "isLocal": true,
-                    "isHls": false,
-                    "mimeType": "audio/mpeg",
-                    "streamUrl": format!("http://127.0.0.1:{port}/api/local-track?id={resolved_id}"),
-                    "resolvedId": resolved_id,
-                    "duration": duration_q.parse::<u64>().unwrap_or(0),
-                    "title": title,
-                    "artist": artist,
-                    "thumbnail": "",
-                    "direct": true,
-                });
-                state::cache_put(&state.stream_cache, cache_key, payload.clone(), 256, Duration::from_secs(600));
-                return json_ok(payload);
-            }
+            // Upstream v0.8.1 sends the playable URL as soon as it is resolved and
+            // warms the disk cache afterwards. Doing the whole ranged download +
+            // ffmpeg transcode inside this request made the renderer wait for the
+            // entire song before it could set audio.src (the "loads forever" bug).
+            // The cache is still built below in a background thread, so a repeat
+            // play is an instant local hit. On webviews that cannot decode AAC the
+            // renderer's existing decode-failure retry (forceYtDlp=1) joins that
+            // in-flight cache job and receives the guaranteed local MP3.
         let port = state.server_port;
         let proxied = format!(
             "http://127.0.0.1:{port}/api/audio-proxy?url={}",

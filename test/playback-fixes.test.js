@@ -27,3 +27,17 @@ test('lyrics layout work is throttled and cached', () => {
   assert.ok(app.includes('container._lastCascadeSig === cascadeSig'));
   assert.ok(app.includes('lyricsResizeTimer = setTimeout('));
 });
+
+test('stream-info returns the resolved URL before warming the MP3 cache', () => {
+  const from = server.indexOf('Fast path: inner youtubei');
+  const to = server.indexOf('let format_arg = if is_soundcloud');
+  assert.ok(from > 0 && to > from);
+  const fastPath = server.slice(from, to);
+  assert.ok(!fastPath.includes('ensure_mp3_cached(&tid'), 'fast path must not block on a whole-track transcode');
+  assert.ok(fastPath.includes('std::thread::spawn(move || cache_resolved_stream'));
+});
+
+test('single-flight cache join is bounded', () => {
+  assert.ok(server.includes('for _ in 0..150'));
+  assert.ok(server.includes('cache join timed out for'));
+});
