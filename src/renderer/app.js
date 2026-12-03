@@ -1791,6 +1791,13 @@ const HomeCache = {
   },
   set(key, data) {
     this.store[key] = { ts: Date.now(), data };
+    // Bound the persisted cache: a long listening session used to accumulate
+    // every home section ever seen, in RAM and on disk, without eviction.
+    const keys = Object.keys(this.store);
+    if (keys.length > 120) {
+      keys.sort((a, b) => (this.store[a].ts || 0) - (this.store[b].ts || 0));
+      for (const old of keys.slice(0, keys.length - 120)) delete this.store[old];
+    }
     try {
       if (window.electronAPI && window.electronAPI.writeCacheFile) {
         window.electronAPI.writeCacheFile(this.store);
@@ -1805,7 +1812,22 @@ document.addEventListener('DOMContentLoaded', async () => {
   var SIDEBAR_PINNED_TRACKS_KEY = 'riff_sidebar_pinned_tracks';
   var SIDEBAR_LIBRARY_TRACKS_KEY = 'riff_sidebar_library_tracks';
   var PINNED_PLAYLISTS_KEY = 'riff_pinned_playlists';
-  var playlistRecsCache = new Map();
+  // Bounded LRU-ish cache: keep the newest 40 playlist recommendation lists so
+  // browsing many playlists cannot grow the renderer heap without limit.
+  var playlistRecsCache = (() => {
+    const m = new Map();
+    const CAP = 40;
+    return {
+      get: (k) => m.get(k),
+      has: (k) => m.has(k),
+      delete: (k) => m.delete(k),
+      clear: () => m.clear(),
+      set: (k, v) => {
+        if (!m.has(k) && m.size >= CAP) m.delete(m.keys().next().value);
+        m.set(k, v);
+      }
+    };
+  })();
   var manualLyricsOffset = 0, manualLyricsTargetOffset = 0, wheelRafId = 0, wheelReturnTimer = null;
   var cachedActiveGapEl = null, cachedTvkScrubber = null, cachedLyricsValidLines = null, cachedLyricsRef = null;
   var swiftRot = 0, swiftBars = null;

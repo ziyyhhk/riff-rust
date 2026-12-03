@@ -82,7 +82,9 @@ The Electron main process and Node server were replaced with Rust.
   persisted on resize/move/maximize/fullscreen/close (400 ms throttled).
 - ✅ Window visibility events (`window-visibility`) on minimize/restore/hide/show, so the renderer
   can pause visualizers/background video while hidden.
-- ✅ Shared pooled HTTP client (connection reuse, gzip) and bounded TTL caches for search/stream URLs
+- ✅ Shared pooled HTTP client (connection reuse, gzip) and bounded TTL caches for search/stream URLs.
+  Renderer caches are bounded too: `HomeCache.store` evicts to 120 entries and
+  `playlistRecsCache` to 40, so long sessions no longer grow the heap without limit.
 - ✅ Direct inner-API audio resolution (v0.1.7 src-tauri/src/ytm_player.rs): /api/stream-info tries YouTube /youtubei/v1/player first (IOS + ANDROID_MUSIC, visitorData hot-swap) before falling back to yt-dlp; cold track resolves run 0.3-1.5s vs ~8s before. Also "Riff Library" hybrid search (platform=rifflibrary): single ranked list combining YouTube Music + SoundCloud interleaved 2:1; /api/stream-info returns streamUrl/proxyUrl upstream shape, audio plays through loopback /api/audio-proxy.
 - ✅ MP3-first caching (v0.1.8): the background cache now downloads or **re-encodes** every stream to `tracks/<id>.mp3` (mp3 CDN links are stored byte-for-byte, everything else goes through ffmpeg). Unplayable cache files (.m4a/.webm) already on disk are transcoded to mp3 on the next play and then deleted. MP3/WAV/FLAC are probed before anything else everywhere, so repeat plays are local-file instant and survive machines without AAC/Opus decoders (this Windows build cannot decode YouTube's streams at all; WebView2 reports code=4).
 - ✅ Renderer decode-failure recovery (v0.1.8): the renderer's automatic second retry carries `forceYtDlp=1`, which Riff Rust now honours: /api/stream-info resolves with the inner API, transcodes to a local MP3 in a blocking task, and returns a `/api/local-track` URL. The player gets a file it can decode on the first retry, with no user action. Falls back to the old yt-dlp-then-proxy flow only if ffmpeg or the resolver fails.
