@@ -24,6 +24,12 @@ The Electron main process and Node server were replaced with Rust.
 ## What works today (v0.1.19)
 
 - ✅ Same UI (styles.css, index.html, app.js, themes, assets)
+- ✅ Upstream v0.8.1 search/sort port: `src/renderer/search-text.js` (`normalizeSearch` with
+  NFKD/diacritic/Arabic folding, `tokenizeSearch`) and 11 sort modes in `track-sort.js`
+  (title/album/plays/duration on top of the 3 existing ones), plus the upstream regression
+  tests. The earlier attempt (`7fc5394`) was reverted the same day; re-applied on the
+  `port/upstream-v081` branch and verified with `npm run assemble` + `npm test` (32/32 pass).
+  This is a behavioral port into the custom UI, **not** a v0.8.1 renderer replacement.
 - ✅ First-run onboarding wizard — identical flow to upstream (language → look → make it yours → launcher → connect), shown only when `.rifftutorial` is absent (same existence-only marker as upstream)
 - ✅ "Start Menu shortcut" launcher integration on Windows (creates a real `.lnk`)
 - ✅ Frameless window, tray icon (Show / Quit), close-to-tray
