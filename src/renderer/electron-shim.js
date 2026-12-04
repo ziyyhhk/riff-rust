@@ -10,6 +10,18 @@
     : () => Promise.resolve(null);
   const eventApi = tauri.event || {};
 
+  // WebView2 builds on some Windows machines predate AbortSignal.timeout().
+  // Upstream v0.8.1 uses it for /api/top-chart, lyrics and stream retries;
+  // without this shim those fetches throw immediately and the UI shows
+  // "Could not load chart" even though the backend returns a full chart.
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout !== 'function') {
+    AbortSignal.timeout = function (ms) {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), Number(ms) || 0);
+      return controller.signal;
+    };
+  }
+
   const ua = navigator.userAgent || '';
   const isWin = ua.includes('Windows');
   const isMac = /Mac|iPhone|iPad|iPod/i.test(ua);

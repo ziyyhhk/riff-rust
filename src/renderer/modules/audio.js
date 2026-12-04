@@ -923,9 +923,11 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
     }
   }
 
-  var RAM_PREFETCH_MAX_TRACKS = 3;
-  var RAM_PREFETCH_MAX_BYTES = 40 * 1024 * 1024;
-  var RAM_PREFETCH_SINGLE_CAP = 14 * 1024 * 1024;
+  // Riff Rust memory cap: keep prefetch small so the renderer does not hold
+  // whole tracks in RAM (upstream v0.8.1 used 3 tracks / 40 MB / 14 MB).
+  var RAM_PREFETCH_MAX_TRACKS = 1;
+  var RAM_PREFETCH_MAX_BYTES = 12 * 1024 * 1024;
+  var RAM_PREFETCH_SINGLE_CAP = 10 * 1024 * 1024;
   var ramPrefetchCache = new Map();
   var ramPrefetchBytes = 0;
   var ramPrefetchInflight = new Map();
@@ -2534,6 +2536,7 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
   function maybePrepareAutoplay(force = false) {
     if (state._trackRadioLoading) return;
     if (!autoplayEnabled() || state.myWaveActive) return;
+    if (state.smartShuffle) return;
     if (!force && state.isRepeat) return;
     if (!state.currentTrack || !Array.isArray(state.queue)) return;
     if (!force && state.queue.length === 0) return;
@@ -2887,6 +2890,34 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
     if (typeof state._shuffleOrderPos !== 'number') state._shuffleOrderPos = -1;
     if (!(state._shufflePlayedIndices instanceof Set)) state._shufflePlayedIndices = new Set();
     if (!(state._shufflePlayedIds instanceof Set)) state._shufflePlayedIds = new Set();
+  }
+
+  // Riff Rust Smart Shuffle v2 picker. Unlike upstream's precomputed shuffle
+  // order, this picks randomly from the eligible pool while avoiding the
+  // current artist and spreading the last few artists apart.
+  function pickSmartShuffleV2Index(pool, list, currentTrack) {
+    if (!Array.isArray(pool) || pool.length === 0 || !Array.isArray(list)) return -1;
+    if (!Array.isArray(state._smartShuffleArtists)) state._smartShuffleArtists = [];
+    const normArtist = (value) => String(value || '').trim().toLowerCase();
+    const currentArtist = normArtist(currentTrack && currentTrack.artist);
+    const recentArtists = new Set(state._smartShuffleArtists.slice(-4));
+    let candidates = pool;
+    if (pool.length > 1) {
+      const differentArtist = pool.filter(index => normArtist(list[index] && list[index].artist) !== currentArtist);
+      const freshArtist = differentArtist.filter(index => {
+        const artist = normArtist(list[index] && list[index].artist);
+        return !artist || !recentArtists.has(artist);
+      });
+      if (freshArtist.length) candidates = freshArtist;
+      else if (differentArtist.length) candidates = differentArtist;
+    }
+    const nextIdx = candidates[Math.floor(Math.random() * candidates.length)];
+    if (!Number.isInteger(nextIdx)) return -1;
+    const pickedArtist = normArtist(list[nextIdx] && list[nextIdx].artist);
+    if (pickedArtist) {
+      state._smartShuffleArtists = state._smartShuffleArtists.concat(pickedArtist).slice(-8);
+    }
+    return nextIdx;
   }
 
   function recordSmartShuffleTrack(track, fallbackIdx) {
@@ -3281,7 +3312,7 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
     if (_isSkippingNext) return;
     if (syncState && syncState.active) return;
     if (state.queue.length === 0) {
-      if (state.currentTrack && autoplayEnabled() && !state.myWaveActive) {
+      if (state.currentTrack && autoplayEnabled() && !state.myWaveActive && !state.smartShuffle) {
         _isSkippingNext = true;
         try {
           await startAutoplay();
@@ -3314,7 +3345,7 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
         return;
       }
 
-      if (state.isShuffle) {
+      if (state.isShuffle || state.smartShuffle) {
         ensureSmartShuffleState();
         if (state.queueIndex >= 0 && state.queueIndex < state.queue.length) {
           state._shufflePlayedIndices.add(state.queueIndex);
@@ -3347,7 +3378,7 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
               return true;
             });
           }
-          if (pool.length === 0 && !state.myWaveActive && autoplayEnabled()) {
+          if (pool.length === 0 && !state.myWaveActive && !state.smartShuffle && autoplayEnabled()) {
             if (await startAutoplay()) return;
           }
         }
@@ -3372,7 +3403,19 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
         }
         if (state.queue.length === 0) return;
         if (nextIdx < 0) {
-          nextIdx = advanceSmartShuffleOrder();
+          if (state.smartShuffle) {
+            // Riff Rust Smart Shuffle v2: random pick with artist spreading,
+            // independent of upstream's precomputed shuffle order.
+            if (pool.length === 0) {
+              state._shufflePlayedIndices.clear();
+              state._shufflePlayedIds.clear();
+              state._smartShuffleArtists = [];
+              pool = eligible.length > 1 ? eligible.filter(index => index !== state.queueIndex) : eligible;
+            }
+            nextIdx = pickSmartShuffleV2Index(pool, state.queue, state.currentTrack);
+          } else {
+            nextIdx = advanceSmartShuffleOrder();
+          }
           if (nextIdx < 0) return;
         }
         state._shufflePlayedIndices.add(nextIdx);

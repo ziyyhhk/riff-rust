@@ -192,7 +192,10 @@ attachRiffStorageDaemon();
     homeDiscovery: null,
     currentTrack: null,
     isPlaying: false,
-    isShuffle: false
+    isShuffle: false,
+    // Riff Rust Smart Shuffle v2 (independent from upstream v0.8.1 shuffle).
+    smartShuffle: localStorage.getItem('riff_smart_shuffle') === '1',
+    _smartShuffleArtists: []
   };
   var myWaveCurrentTracks = [];
   var maybeShowYtAuthSheet = async function() {};

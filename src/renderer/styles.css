@@ -28851,3 +28851,11 @@ body:not(.mini) .artist-content-section {
   --md-sys-color-surface-container-low: color-mix(in srgb, #1A1B1E var(--surface-alpha), transparent);
   --md-sys-color-surface-container-high: color-mix(in srgb, #28292C var(--surface-alpha), transparent);
 }
+
+/* Skip layout/paint work for offscreen repeating rows and cards (Riff Rust fix). */
+.home-compact-row,
+.sb-lib-row,
+.sp-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}

@@ -285,6 +285,9 @@ if (!window._riffExactFetch && typeof window.fetch === 'function') {
     volume: savedVolume,
     isRepeat: localStorage.getItem('riff_repeat') === '1',
     isShuffle: localStorage.getItem('riff_shuffle') === '1',
+    // Riff Rust Smart Shuffle v2: separate from upstream shuffle, artist-aware.
+    smartShuffle: localStorage.getItem('riff_smart_shuffle') === '1',
+    _smartShuffleArtists: [],
     isAutoRemix: false,
     myWaveActive: false,
     isRadioQueue: false,
@@ -4924,6 +4927,56 @@ function bindCoverHoldZoom(wrapEl) {
       }
     });
   }
+
+  // Riff Rust Smart Shuffle v2: independent mode that reuses the random
+  // next-track path but avoids the current artist and spreads recent ones.
+  function syncSmartShuffleButtons() {
+    const on = Boolean(state.smartShuffle);
+    ['btn-smart-shuffle', 'btn-tvk-smart-shuffle', 'btn-playlist-smart-shuffle'].forEach((id) => {
+      const button = document.getElementById(id);
+      if (button) {
+        button.classList.toggle('active', on);
+        button.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+    });
+    if (el.btnShuffle) el.btnShuffle.classList.toggle('active', !!state.isShuffle);
+  }
+
+  function setSmartShuffle(on) {
+    state.smartShuffle = Boolean(on);
+    try { localStorage.setItem('riff_smart_shuffle', state.smartShuffle ? '1' : '0'); } catch (_) {}
+    if (!state.smartShuffle) state._smartShuffleArtists = [];
+    syncSmartShuffleButtons();
+  }
+
+  window.setSmartShuffle = setSmartShuffle;
+  window.syncSmartShuffleButtons = syncSmartShuffleButtons;
+  window.toggleSmartShuffle = () => setSmartShuffle(!state.smartShuffle);
+
+  const btnSmartShuffle = document.getElementById('btn-smart-shuffle');
+  if (btnSmartShuffle) {
+    btnSmartShuffle.addEventListener('click', () => setSmartShuffle(!state.smartShuffle));
+  }
+  const btnTvkSmartShuffle = document.getElementById('btn-tvk-smart-shuffle');
+  if (btnTvkSmartShuffle) {
+    btnTvkSmartShuffle.addEventListener('click', () => setSmartShuffle(!state.smartShuffle));
+  }
+  const btnPlaylistSmartShuffle = document.getElementById('btn-playlist-smart-shuffle');
+  if (btnPlaylistSmartShuffle) {
+    btnPlaylistSmartShuffle.addEventListener('click', () => {
+      const turningOn = !state.smartShuffle;
+      setSmartShuffle(turningOn);
+      if (!turningOn) return;
+      const pl = typeof window.getPlaylistById === 'function' ? window.getPlaylistById(state.currentPlaylistId) : null;
+      if (!pl || !Array.isArray(pl.tracks) || pl.tracks.length === 0) return;
+      const list = typeof sortTracksFor === 'function' ? sortTracksFor('playlist', pl.tracks, pl.id) : pl.tracks.slice();
+      state.isRadioQueue = false;
+      state.queueHistory = [];
+      const start = list.length > 1 ? Math.floor(Math.random() * list.length) : 0;
+      if (typeof window.playTrack === 'function') window.playTrack(list[start], list, start, 'playlist');
+    });
+  }
+  syncSmartShuffleButtons();
 
   if (el.btnRepeat) {
     el.btnRepeat.classList.toggle('active', state.isRepeat);
@@ -12513,7 +12566,7 @@ function bindCoverHoldZoom(wrapEl) {
     var loadCountryChart = async (force = false) => {
       const row = document.getElementById('sp-chart');
       if (!row) return;
-      const port = state.serverPort || 38472;
+      const port = state.serverPort || (window.__RIFF_BOOT__ && window.__RIFF_BOOT__.port) || 38472;
       const cacheKey = 'home_chart_riff_v1';
       const cached = !force && window.HomeCache && window.HomeCache.get(cacheKey, 6 * 3600 * 1000);
       if (cached && Array.isArray(cached) && cached.length > 0) {
@@ -12528,23 +12581,29 @@ function bindCoverHoldZoom(wrapEl) {
       renderHomeCompactSkeleton(row, 10);
       try {
         const res = await fetch(`http://127.0.0.1:${port}/api/top-chart${force ? '?force=1' : ''}`, {
-          signal: AbortSignal.timeout(22000)
+          signal: AbortSignal.timeout(45000)
         }).then(r => r.json());
         if (myToken !== chartLoadToken) return;
-        if (res && res.success && Array.isArray(res.tracks) && res.tracks.length > 0) {
-          currentTopChartTracks = res.tracks;
-          if (window.HomeCache) window.HomeCache.set(cacheKey, res.tracks);
-          row._lastHomeSig = '';
-          renderTrendingCards(row, res.tracks);
-          upgradeSpRowCards(row);
-          if (currentHomeCategoryType === 'sp-chart-sec') {
-            openSpHomeCategory('sp-chart-sec');
-          }
-          return;
+        let chartTracks = (res && res.success && Array.isArray(res.tracks) && res.tracks.length > 0) ? res.tracks : null;
+        if (!chartTracks) {
+          const hotRes = await fetch(`http://127.0.0.1:${port}/api/hot`, {
+            signal: AbortSignal.timeout(45000)
+          }).then(r => r.json());
+          if (myToken !== chartLoadToken) return;
+          chartTracks = (hotRes && Array.isArray(hotRes.tracks) && hotRes.tracks.length > 0) ? hotRes.tracks : null;
         }
-        throw new Error('Empty chart');
-      } catch (_) {
+        if (!chartTracks) throw new Error('Empty chart');
+        currentTopChartTracks = chartTracks;
+        if (window.HomeCache) window.HomeCache.set(cacheKey, chartTracks);
+        row._lastHomeSig = '';
+        renderTrendingCards(row, chartTracks);
+        upgradeSpRowCards(row);
+        if (currentHomeCategoryType === 'sp-chart-sec') {
+          openSpHomeCategory('sp-chart-sec');
+        }
+      } catch (err) {
         if (myToken !== chartLoadToken) return;
+        window.electronAPI?.logError?.('ERROR', 'top chart failed: ' + (err && err.message ? err.message : String(err)));
         row.innerHTML = '<div class="my-wave-retry-container" style="display:flex;align-items:center;gap:10px;padding:16px 4px;color:var(--md-sys-color-on-surface-variant);font-size:13px;"><span>Could not load chart</span><button type="button" class="btn-outline-pill" id="btn-retry-top-chart" style="height:30px;padding:0 12px;font-size:12px;">Retry</button></div>';
         row.querySelector('#btn-retry-top-chart')?.addEventListener('click', () => loadCountryChart(true));
       }
