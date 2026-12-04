@@ -5,6 +5,14 @@ Riff Rust is a from-scratch Rust/Tauri rebuild of [Riff](https://github.com/root
 served by the OS webview (WebView2 on Windows) instead of a bundled Chromium.
 The Electron main process and Node server were replaced with Rust.
 
+**2026-12-04 follow-up (root cause of search/chart/playback failures):** the modular
+renderer never received the embedded API port before its first requests, so search,
+Top Chart and playback hit the dead fallback port 38472. `state.serverPort` is now
+seeded synchronously from `window.__RIFF_BOOT__.port` in `modules/state.js` and
+`modules/ui.js`, with a boot-port log line. The Windows/iOS/Android app icons were
+regenerated from `assets/riff-rust-logo.png`. Visible copy now says "Riff Rust"
+and the support card says "Support the original Creator".
+
 **2026-12-04 — v0.1.34: upstream v0.8.1 renderer transplant.** The full upstream renderer
 (`index.html`, `styles.css`, `app.js`, `modules/**`, `defaults.json`, new cover assets) now
 replaces the older custom renderer. The Tauri seam (`electron-shim.js`) gained the new v0.8.1

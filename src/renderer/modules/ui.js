@@ -280,6 +280,7 @@ if (!window._riffExactFetch && typeof window.fetch === 'function') {
     currentTrackContext: null,
     currentTrackIndexInContext: -1,
     isPlaying: false,
+    serverPort: (window.__RIFF_BOOT__ && window.__RIFF_BOOT__.port) || 0,
     toolsReady: false,
     isMuted: localStorage.getItem('riff_muted') === '1',
     volume: savedVolume,
@@ -5852,7 +5853,7 @@ function bindCoverHoldZoom(wrapEl) {
     item.id = 'setting-riff-home-icon';
     item.innerHTML = `
       <div class="setting-item-top" style="align-items: center;">
-        <span class="setting-name" data-i18n>Riff logo on Home button</span>
+        <span class="setting-name" data-i18n>Riff Rust logo on Home button</span>
         <button type="button" class="effect-switch-btn ${isRiff ? 'active' : ''}" id="btn-setting-riff-home-icon">
           <span class="thumb"></span>
         </button>
@@ -6144,8 +6145,8 @@ function bindCoverHoldZoom(wrapEl) {
           </div>
         </div>
         <div class="support-me-content">
-          <span class="support-me-title setting-name">Support me!</span>
-          <span class="support-me-desc setting-hint">Riff is created and maintained by one person. If you enjoy using it, any small tip like $1 helps keep the project going!</span>
+          <span class="support-me-title setting-name">Support the original Creator</span>
+          <span class="support-me-desc setting-hint">Riff Rust is a fork of the original player by rootless. If you enjoy it, a small tip helps the original creator keep the project going!</span>
           <div class="support-me-actions">
             <a href="https://ko-fi.com/rootlesszen/" target="_blank" rel="noopener noreferrer" class="btn-pill-primary support-me-btn" id="btn-support-buy-coffee" style="text-decoration: none !important; border: none !important; outline: none !important;">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="flex-shrink:0;">
@@ -7632,7 +7633,7 @@ function bindCoverHoldZoom(wrapEl) {
     document.querySelectorAll(`style[data-plugin="${p.file}"]`).forEach((n) => n.remove());
     const hadStop = !!(entry && entry.stop);
     loadedPlugins.delete(p.file);
-    if (!silent && !hadStop) showToast(`Restart Riff to fully unload "${p.name}"`, 'info');
+    if (!silent && !hadStop) showToast(`Restart Riff Rust to fully unload "${p.name}"`, 'info');
   }
   var pluginsCache = [];
   function renderPluginCards() {

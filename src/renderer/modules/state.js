@@ -171,6 +171,11 @@ attachRiffStorageDaemon();
   var cachedActiveGapEl = null, cachedTvkScrubber = null, cachedLyricsValidLines = null, cachedLyricsRef = null;
 
   var state = {
+    // Riff Rust: the embedded API port is injected before any renderer script.
+    // Reading it synchronously here is essential — waiting for Tauri IPC in
+    // library.js can resolve before the bridge is ready, leaving serverPort
+    // null and sending every search/chart/play request to the dead 38472 port.
+    serverPort: (window.__RIFF_BOOT__ && window.__RIFF_BOOT__.port) || 0,
     vibeTracks: [],
     _autoplayAnchorSeeds: [],
     _autoplayPool: [],
@@ -197,6 +202,9 @@ attachRiffStorageDaemon();
     smartShuffle: localStorage.getItem('riff_smart_shuffle') === '1',
     _smartShuffleArtists: []
   };
+  if (window.electronAPI && typeof window.electronAPI.logError === 'function') {
+    window.electronAPI.logError('INFO', 'renderer boot port: ' + state.serverPort);
+  }
   var myWaveCurrentTracks = [];
   var maybeShowYtAuthSheet = async function() {};
   window.maybeShowYtAuthSheet = maybeShowYtAuthSheet;

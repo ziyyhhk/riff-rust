@@ -25,6 +25,14 @@ test('renderer RAM prefetch is capped for low memory', () => {
   assert.ok(audio.includes('RAM_PREFETCH_SINGLE_CAP = 10 * 1024 * 1024'));
 });
 
+test('boot port is initialized synchronously and branding is Riff Rust', () => {
+  assert.ok(state.includes('serverPort: (window.__RIFF_BOOT__ && window.__RIFF_BOOT__.port)'));
+  assert.ok(ui.includes('Support the original Creator'));
+  assert.ok(!html.includes('aria-label="Riff"'));
+  assert.ok(html.includes('aria-label="Riff Rust"'));
+  assert.ok(!ui.includes('Support me!'));
+});
+
 test('top chart hardens port, timeout and fallback', () => {
   assert.ok(ui.includes('window.__RIFF_BOOT__ && window.__RIFF_BOOT__.port'));
   assert.ok(ui.includes('AbortSignal.timeout(45000)'));
