@@ -35,6 +35,11 @@ test('boot port is initialized synchronously and branding is Riff Rust', () => {
   assert.ok(!ui.includes('Support me!'));
 });
 
+test('local file import is available in the create menu', () => {
+  assert.ok(ui.includes("label: 'Add local files'"));
+  assert.ok(ui.includes("typeof importLocalFiles === 'function'"));
+});
+
 test('top chart hardens port, timeout and fallback', () => {
   assert.ok(ui.includes('window.__RIFF_BOOT__ && window.__RIFF_BOOT__.port'));
   assert.ok(ui.includes('AbortSignal.timeout(45000)'));

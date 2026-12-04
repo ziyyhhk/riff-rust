@@ -28859,3 +28859,10 @@ body:not(.mini) .artist-content-section {
   content-visibility: auto;
   contain-intrinsic-size: auto 72px;
 }
+
+/* Settings panes are large; keep offscreen work cheap on low-end machines. */
+.settings-section,
+.modal-content {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 800px;
+}
