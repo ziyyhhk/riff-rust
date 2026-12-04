@@ -1,12 +1,11 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Welcome to Riff - Setup</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="mobile.css?v=0.1.22">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <style>
@@ -525,15 +524,6 @@
   </style>
 </head>
 <body>
-<script>
-(function () {
-  var ua = navigator.userAgent || '';
-  var mobile = window.__RIFF_MOBILE__ || /Android|iPhone|iPad|iPod|Mobile/i.test(ua) ||
-    (window.matchMedia && window.matchMedia('(max-width: 700px)').matches) ||
-    navigator.maxTouchPoints > 0;
-  if (mobile) document.body.classList.add('phone-ui');
-})();
-</script>
 
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <filter id="logoTint" color-interpolation-filters="sRGB">
@@ -560,7 +550,7 @@
   <main class="card" id="card">
 
     <aside class="brand">
-      <img class="brand-logo" src="../../assets/emblem.svg" alt="Riff"
+      <img class="brand-logo" src="../../assets/riff.svg" alt="Riff"
            onerror="this.onerror=null; this.src='data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'%23ffffff\'><path d=\'M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z\'/></svg>';">
       <div class="dots"><i></i><i></i><i></i><i></i><i></i></div>
     </aside>
@@ -721,7 +711,7 @@
 
           <div class="rows">
             <div class="row">
-              <div class="launcher-tile"><img src="../../assets/emblem.svg" alt="" onerror="this.onerror=null; this.style.display='none';"></div>
+              <div class="launcher-tile"><img src="../../assets/riff.svg" alt="" onerror="this.onerror=null; this.style.display='none';"></div>
               <div class="row-text">
                 <div class="row-title">Riff</div>
                 <div class="row-sub" data-i18n>Music player</div>
@@ -790,8 +780,7 @@
   </main>
 
 
-  <script src="electron-shim.js"></script>
-<script>
+  <script>
     const bridge = {
       api: window.electronAPI || null,
 

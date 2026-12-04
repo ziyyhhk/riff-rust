@@ -1212,6 +1212,34 @@ pub fn import_themes(paths: Vec<String>) -> Vec<serde_json::Value> {
     out
 }
 
+/// Install a theme supplied as raw CSS (upstream v0.8.1 marketplace path).
+#[tauri::command]
+pub fn install_theme_raw(payload: serde_json::Value) -> serde_json::Value {
+    let css = payload.get("css").and_then(|v| v.as_str()).unwrap_or("");
+    if css.is_empty() { return serde_json::Value::Null; }
+    let raw_id = payload.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("Marketplace theme");
+    let safe: String = if raw_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && !raw_id.is_empty() {
+        raw_id.to_string()
+    } else {
+        format!("mkt{}", &util::sha1_hex(format!("{name}{css}").as_bytes())[..10])
+    };
+    let dir = util::data_dir().join("themes");
+    if fs::create_dir_all(&dir).is_err() { return serde_json::Value::Null; }
+    let file = format!("{safe}.css");
+    if fs::write(dir.join(&file), css).is_err() { return serde_json::Value::Null; }
+    set_theme_flag(&safe, true);
+    serde_json::json!({
+        "id": safe,
+        "name": name,
+        "file": file,
+        "enabled": true,
+        "marketId": payload.get("marketId").and_then(|v| v.as_str()).unwrap_or(""),
+        "author": payload.get("author").and_then(|v| v.as_str()).unwrap_or(""),
+        "description": payload.get("description").and_then(|v| v.as_str()).unwrap_or("")
+    })
+}
+
 fn set_theme_flag(id: &str, on: bool) {
     let mut state = util::read_json_file(&util::themes_state_path());
     if !state.is_object() {
@@ -1420,6 +1448,28 @@ pub fn import_plugins(paths: Vec<String>) -> usize {
         }
     }
     count
+}
+
+/// Install a plugin supplied as raw JS (upstream v0.8.1 marketplace path).
+/// Plugins still run in the renderer via `new Function`, same trust model as upstream.
+#[tauri::command]
+pub fn install_plugin_raw(payload: serde_json::Value) -> serde_json::Value {
+    let code = payload.get("code").and_then(|v| v.as_str()).unwrap_or("");
+    if code.is_empty() { return serde_json::Value::Null; }
+    let raw_file = payload.get("file").and_then(|v| v.as_str()).unwrap_or("");
+    let file = if raw_file.ends_with(".js") && !raw_file.contains(['\\', '/']) {
+        raw_file.to_string()
+    } else {
+        format!("mkt{}.js", &util::sha1_hex(code.as_bytes())[..10])
+    };
+    let dir = util::data_dir().join("plugins");
+    if fs::create_dir_all(&dir).is_err() { return serde_json::Value::Null; }
+    if fs::write(dir.join(&file), code).is_err() { return serde_json::Value::Null; }
+    let mut state = util::read_json_file(&util::plugins_state_path());
+    if !state.is_object() { state = serde_json::json!({}); }
+    state[&file] = serde_json::json!(true);
+    let _ = util::write_json_file(&util::plugins_state_path(), &state);
+    serde_json::json!({ "file": file, "enabled": true })
 }
 
 #[tauri::command]

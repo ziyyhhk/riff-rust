@@ -2,6 +2,14 @@
 
 Read this first. Then `PORTING.md` for the feature-by-feature porting status.
 
+**2026-12-04 — v0.1.34 transplanted upstream v0.8.1's renderer wholesale.** `src/renderer` is
+now upstream's modular UI (`modules/*.js`, 953 KB `styles.css`, Solar icon pack, Braccato
+lyrics, marketplace, playlist folders) with Riff Rust's Tauri shim and branding layered on top.
+The old 42k-line monolithic `app.js` is gone; tests now inspect the whole renderer tree via
+`test/renderer-source.js`. Keep the shim contracts in `electron-shim.js` aligned with whatever
+upstream renderer version is installed. The WebView2 always-LOW memory target and working-set
+trim in `lib.rs` are unchanged. CI workflow: `.github/workflows/ci-build.yml`.
+
 **2026-11-18 — v0.1.19 shipped.** Fixes: custom data dir was silently inert (now a fixed-location
 bootstrap pointer `%LOCALAPPDATA%\Riff Rust Boot\data-dir.json`, read memoized at boot; `set_data_dir`
 writes it after the file copy and takes effect next launch); `/api/state`, `/api/save-track-source`,

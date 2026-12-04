@@ -1,6 +1,6 @@
 {
   "name": "riff-rust",
-  "version": "0.1.33",
+  "version": "0.1.34",
   "private": true,
   "productName": "Riff Rust",
   "description": "Riff Rust - a fast, low-memory desktop music player for YouTube Music, SoundCloud and local files, rebuilt in Rust (Tauri). Fork of Riff (MIT).",
@@ -22,5 +22,9 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.5.0"
+  },
+  "dependencies": {
+    "@braccato/core": "^1.22.0",
+    "@braccato/parsers": "^0.4.3"
   }
 }

@@ -2,26 +2,19 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { allRendererJs } = require('./renderer-source');
 
-const app = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+const lib = fs.readFileSync(path.join(__dirname, '..', 'src-tauri', 'src', 'lib.rs'), 'utf8');
+const all = allRendererJs();
 
-test('idle work is throttled instead of polling every half second', () => {
-  assert.ok(app.includes('setInterval(refreshBrowsingPresence, 120000)'));
-  assert.ok(app.includes('setInterval(refreshDiscordRpcStatus, 60 * 1000)'));
-  assert.ok(app.includes('setInterval(scheduleTrim, 5 * 60 * 1000)'));
-  assert.ok(app.includes('setInterval(triggerRendererMemoryTrim, 5 * 60 * 1000)'));
-  assert.ok(!app.includes('setInterval(refreshBrowsingPresence, 30000)'));
-  assert.ok(!app.includes('setInterval(refreshDiscordRpcStatus, 5000)'));
-  assert.ok(!app.includes('setInterval(scheduleTrim, 12000)'));
+test('WebView2 stays in low memory mode and trims working sets when hidden', () => {
+  assert.ok(lib.includes('COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW'));
+  assert.ok(lib.includes('SetMemoryUsageTargetLevel(level)'));
+  assert.ok(lib.includes('trim_working_sets()'));
 });
 
-test('visible idle performs one memory trim after genuine inactivity', () => {
-  assert.ok(app.includes('}, 45000);'));
-  assert.ok(app.includes('const scheduleVisibleTrim = () => {'));
-  assert.ok(app.includes("el.nativeAudio.addEventListener('pause', scheduleVisibleTrim"));
-});
-
-test('memory trims only run while hidden', () => {
-  assert.ok(app.includes('if (!document.hidden || trimArmed || trimPending || state.isPlaying) return;'));
-  assert.ok(app.includes('if (!document.hidden || state.isPlaying || state.isLoadingTrack) return;'));
+test('upstream renderer throttles visual work and bounds its caches', () => {
+  assert.ok(all.includes('requestAnimationFrame'));
+  assert.ok(all.includes('ResizeObserver'));
+  assert.ok(all.includes('boundMap('));
 });

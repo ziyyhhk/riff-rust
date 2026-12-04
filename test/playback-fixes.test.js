@@ -2,30 +2,28 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { read } = require('./renderer-source');
 
-const root = path.join(__dirname, '..');
-const app = fs.readFileSync(path.join(root, 'src', 'renderer', 'app.js'), 'utf8');
-const server = fs.readFileSync(path.join(root, 'src-tauri', 'src', 'server.rs'), 'utf8');
+const server = fs.readFileSync(path.join(__dirname, '..', 'src-tauri', 'src', 'server.rs'), 'utf8');
+const audio = read('modules/audio.js');
+const library = read('modules/library.js');
+const lyrics = read('modules/lyrics.js');
 
 test('soundcloud to youtube fallback clears the soundcloud flag', () => {
   assert.ok(server.includes('let mut is_soundcloud ='));
   assert.ok(server.includes('is_soundcloud = false;'));
 });
 
-test('transient stream failures no longer permanently blacklist tracks', () => {
-  assert.ok(app.includes("localStorage.getItem('riff_failed_tracks_schema') !== '3'"));
-  assert.ok(app.includes('if (cur._retryCount > 3) {'));
-  assert.ok(!app.includes('cur._gaveUp = true;\n        cur._unavailNotice = true;\n        recordFailedTrack(cur);'));
+test('stream recovery retries transient failures and forces MP3 on the last pass', () => {
+  assert.ok(audio.includes('recoverCurrentStreamOnce'));
+  assert.ok(audio.includes("cur._retryCount = (cur._retryCount || 0) + 1;"));
+  assert.ok(audio.includes("(cur._retryCount >= 2) ? '&forceYtDlp=1' : ''"));
+  assert.ok(library.includes("var FAILED_TRACKS_KEY = 'riff_failed_tracks'"));
 });
 
-test('stale audio error listeners cannot change the current player', () => {
-  assert.equal((app.match(/if \(track && track !== state\.currentTrack\) return;/g) || []).length, 2);
-});
-
-test('lyrics layout work is throttled and cached', () => {
-  assert.ok(app.includes('container._lastTagW === containerW'));
-  assert.ok(app.includes('container._lastCascadeSig === cascadeSig'));
-  assert.ok(app.includes('lyricsResizeTimer = setTimeout('));
+test('lyrics layout work is throttled and bounded', () => {
+  assert.ok(lyrics.includes('new ResizeObserver('));
+  assert.ok(lyrics.includes('boundMap(m, 30)'));
 });
 
 test('stream-info returns the resolved URL before warming the MP3 cache', () => {

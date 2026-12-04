@@ -295,5 +295,44 @@
     // --- web cache ---
     readCacheFile: () => invoke('read_cache_file'),
     writeCacheFile: (data) => invoke('write_cache_file', { data }),
+
+    // --- upstream v0.8.1 contracts ---
+    // The boot snapshot already contains the legacy storage.json contents.
+    readLegacyStorageJson: () => Promise.resolve(boot.storage || {}),
+    getCacheLimit: () => Promise.resolve({
+      limitGb: Number(localStorage.getItem('riff_cache_limit_gb')) || 5
+    }),
+    setCacheLimit: (gb) => {
+      try { localStorage.setItem('riff_cache_limit_gb', String(gb)); } catch (_) {}
+      return Promise.resolve({ limitGb: gb });
+    },
+    mktFetch: async (url) => {
+      try {
+        const res = await fetch(url);
+        return { ok: res.ok, status: res.status, text: await res.text() };
+      } catch (_) {
+        return { ok: false, status: 0, text: '' };
+      }
+    },
+    installThemeRaw: (payload) => invoke('install_theme_raw', { payload }),
+    installPluginRaw: (payload) => invoke('install_plugin_raw', { payload }),
+    // Braccato parsing runs in the renderer; the old IPC contract is not available.
+    parseBraccatoLyrics: () => Promise.resolve({ success: false }),
+    // LAN sync is an Electron-main feature upstream. Keep the shape so the UI
+    // renders, but report honestly that the Rust build has no sync daemon.
+    lanSync: {
+      updatePlaybackState: () => {},
+      handoffToDevice: () => Promise.resolve({ ok: false, error: 'LAN sync unavailable in Riff Rust' }),
+      pullFromDevice: () => Promise.resolve({ ok: false, error: 'LAN sync unavailable in Riff Rust' }),
+      scanDevices: () => Promise.resolve({ localIp: '', port: 48321, devices: [] }),
+      connectIp: () => Promise.resolve({ ok: false, error: 'LAN sync unavailable in Riff Rust' }),
+      mergeWithDevice: () => Promise.resolve({ ok: false, error: 'LAN sync unavailable in Riff Rust' }),
+      onStateRequest: () => {},
+      replyState: () => {},
+      onRemoteHandoff: () => {},
+      onMergeRequest: () => {},
+      replyMerge: () => {},
+      getInfo: () => Promise.resolve({ ip: '', port: 48321, devices: [] })
+    }
   };
 })();

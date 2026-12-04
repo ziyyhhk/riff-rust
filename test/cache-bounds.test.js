@@ -1,16 +1,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
+const { read } = require('./renderer-source');
 
-const app = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+const library = read('modules/library.js');
+const artist = read('modules/artist.js');
 
 test('home cache evicts old entries instead of growing forever', () => {
-  assert.ok(app.includes('if (keys.length > 120)'));
-  assert.ok(app.includes('for (const old of keys.slice(0, keys.length - 120)) delete this.store[old];'));
+  assert.ok(library.includes('var HomeCache = {'));
+  assert.ok(library.includes('if (keys.length > 120)'));
+  assert.ok(library.includes('for (const old of keys.slice(0, keys.length - 120)) delete this.store[old];'));
 });
 
-test('playlist recommendation cache is bounded', () => {
-  assert.ok(app.includes('const CAP = 40;'));
-  assert.ok(app.includes('if (!m.has(k) && m.size >= CAP) m.delete(m.keys().next().value);'));
+test('upstream module caches are bounded', () => {
+  assert.ok(artist.includes('boundMap(artistBioCache, 20)'));
 });

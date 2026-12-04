@@ -32,6 +32,12 @@ fs.mkdirSync(web, { recursive: true });
 copyDir(path.join(root, 'src', 'renderer'), web);
 copyDir(path.join(root, 'assets'), path.join(web, 'assets'));
 copyDir(path.join(root, 'vendor'), path.join(web, 'vendor'));
+// Upstream v0.8.1 imports the Braccato lyrics element from node_modules.
+// The shipped app has no Node runtime, so vendor the prebuilt dist into web/.
+copyDir(
+  path.join(root, 'node_modules', '@braccato', 'core', 'dist'),
+  path.join(web, 'vendor', 'braccato')
+);
 
 const files = walk(web).filter((f) => ['.html', '.js', '.css', '.json'].includes(path.extname(f)));
 for (const f of files) {

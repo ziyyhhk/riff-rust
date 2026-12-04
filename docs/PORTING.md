@@ -5,6 +5,17 @@ Riff Rust is a from-scratch Rust/Tauri rebuild of [Riff](https://github.com/root
 served by the OS webview (WebView2 on Windows) instead of a bundled Chromium.
 The Electron main process and Node server were replaced with Rust.
 
+**2026-12-04 — v0.1.34: upstream v0.8.1 renderer transplant.** The full upstream renderer
+(`index.html`, `styles.css`, `app.js`, `modules/**`, `defaults.json`, new cover assets) now
+replaces the older custom renderer. The Tauri seam (`electron-shim.js`) gained the new v0.8.1
+contracts (`readLegacyStorageJson`, cache-limit, marketplace fetch, raw theme/plugin install,
+Braccato parse fallback and a no-op LAN-sync shape); the two marketplace install commands are
+implemented in Rust. Braccato's prebuilt `dist` is vendored into `web/vendor/braccato` by
+`scripts/assemble.mjs`. Local Material Symbols fonts and a bounded `HomeCache` were carried
+over. Previously reverted upstream search tokenization and 11-mode track sorting remain.
+Desktop features that require Electron main (LAN sync, Braccato IPC parsing) are honest stubs.
+CI: `.github/workflows/ci-build.yml` builds the NSIS installer on pushes/PRs.
+
 ## Status legend
 
 - ✅ Ported and working
