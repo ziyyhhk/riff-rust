@@ -1510,13 +1510,22 @@ window.currentWaveFocusedIndex = currentWaveFocusedIndex;
   function syncBgVideoPlayback() {
     const v = document.querySelector('#custom-bg video');
     if (!v) return;
-    const hidden = document.hidden ||
+    const audio = el.nativeAudio || document.getElementById('native-audio');
+    const audioPlaying = !!audio && !audio.paused && !audio.ended;
+    const idle = document.hidden ||
       document.body.classList.contains('perf') ||
-      document.body.classList.contains('settings-open');
-    if (hidden) v.pause(); else v.play().catch(() => {});
+      document.body.classList.contains('settings-open') ||
+      !document.hasFocus() ||
+      !audioPlaying;
+    if (idle) v.pause(); else v.play().catch(() => {});
   }
   window.syncBgVideoPlayback = syncBgVideoPlayback;
   document.addEventListener('visibilitychange', syncBgVideoPlayback);
+  document.addEventListener('play', syncBgVideoPlayback, true);
+  document.addEventListener('pause', syncBgVideoPlayback, true);
+  document.addEventListener('ended', syncBgVideoPlayback, true);
+  window.addEventListener('focus', syncBgVideoPlayback);
+  window.addEventListener('blur', syncBgVideoPlayback);
   if (window.electronAPI && window.electronAPI.onWindowVisibility) window.electronAPI.onWindowVisibility(() => syncBgVideoPlayback());
 
   function updateCustomBg() {
@@ -2224,6 +2233,7 @@ window.currentWaveFocusedIndex = currentWaveFocusedIndex;
     document.body.classList.toggle('perf', !!on);
     document.documentElement.classList.toggle('force-reduced-motion', !!on);
     if (typeof applyPerfMode === 'function') applyPerfMode(on);
+    else syncBgVideoPlayback();
     if (typeof setAdv === 'function') setAdv('reduce_motion', !!on);
     if (typeof applyReducedMotionSetting === 'function') applyReducedMotionSetting();
 

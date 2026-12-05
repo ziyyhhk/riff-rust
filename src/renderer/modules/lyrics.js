@@ -42,6 +42,10 @@ window.updateLyricsBadge = updateLyricsBadge;
         tvkBraccatoScroller.appendChild(tvkBraccatoEl);
       }
     }
+    if (!tvkBraccatoEl._riffBraccatoLetterWaveOff) {
+      tvkBraccatoEl._riffBraccatoLetterWaveOff = true;
+      tvkBraccatoEl.theme = `${tvkBraccatoEl.theme || ''}\n/* blyrics-letter-wave = false; */`;
+    }
     if (!tvkBraccatoEl._riffBraccatoBound) {
       tvkBraccatoEl._riffBraccatoBound = true;
       tvkBraccatoEl.host = {
