@@ -5114,6 +5114,7 @@ window.updateLyricsBadge = updateLyricsBadge;
     syncTvLayout();
     syncTvkAmbientBg();
     document.body.classList.add('tv-open');
+    if (typeof window.syncBgVideoPlayback === 'function') window.syncBgVideoPlayback();
     el.tvKaraoke.classList.remove('closing');
     el.tvKaraoke.classList.remove('tvk-open');
     el.tvKaraoke.classList.remove('hidden');
@@ -5191,6 +5192,7 @@ window.updateLyricsBadge = updateLyricsBadge;
       if (btnSettings) btnSettings.classList.remove('open');
     }
     document.body.classList.remove('tv-open');
+    if (typeof window.syncBgVideoPlayback === 'function') window.syncBgVideoPlayback();
     el.tvKaraoke.classList.remove('tv-idle');
     el.tvKaraoke.classList.remove('tvk-open');
     el.tvKaraoke.classList.add('closing');

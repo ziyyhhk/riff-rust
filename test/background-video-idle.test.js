@@ -29,6 +29,7 @@ test('background video pauses whenever the app is idle', () => {
   assert.ok(fn.includes("document.body.classList.contains('settings-open')"), 'an open settings modal must pause the background video');
   assert.ok(fn.includes('!document.hasFocus()'), 'an unfocused window must pause the background video');
   assert.ok(fn.includes('!audio.paused'), 'paused native audio must pause the background video');
+  assert.ok(fn.includes('state.isTvKaraokeOpen'), 'fullscreen karaoke must pause the hidden background video');
   assert.ok(fn.includes('v.pause()'), 'idle states must pause the video');
   assert.ok(fn.includes('v.play()'), 'the video resumes only when nothing is idle');
   assert.ok(!fn.includes('localStorage'), 'synchronization must not alter the saved background choice');

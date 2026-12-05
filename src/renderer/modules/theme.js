@@ -1515,6 +1515,8 @@ window.currentWaveFocusedIndex = currentWaveFocusedIndex;
     const idle = document.hidden ||
       document.body.classList.contains('perf') ||
       document.body.classList.contains('settings-open') ||
+      state.isTvKaraokeOpen ||
+      document.body.classList.contains('tv-open') ||
       !document.hasFocus() ||
       !audioPlaying;
     if (idle) v.pause(); else v.play().catch(() => {});
