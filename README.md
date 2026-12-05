@@ -10,6 +10,9 @@
   <img src="docs/img/emoj2i.gif" width="48" height="48" align="absmiddle" alt="emoji">&nbsp;Riff Rust
 </h1>
 
+> **DONT FORGET TO SUPPORT THE REAL CREATORS.**
+> Riff Rust is a community fork, not the official Riff project. Please [support the original creator on Ko-fi](https://ko-fi.com/rootlesszen/) and check out the work of the [Riff creator and contributors](https://github.com/rootscripts/riff).
+
 > **Riff Rust** is a from scratch [Rust + Tauri](https://tauri.app) rebuild of [Riff](https://github.com/rootscripts/riff) (Electron + vanilla JavaScript, MIT).
 > Same UI, rebuilt backend: a native WebView instead of bundled Chromium, and a Rust HTTP API on localhost instead of a Node server, aiming for far lower RAM and CPU use.
 > It is **not** affiliated with the upstream Riff team; it is a community rebuild. Feature parity is a work in progress, see [PORTING.md](docs/PORTING.md) for the exact status of every feature.
