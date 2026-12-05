@@ -28029,8 +28029,9 @@ html body.perf #tv-karaoke .tv-karaoke-content .lyric-line {
   --blyrics-highlight-swipe-end-from: -0.08;
   --blyrics-highlight-swipe-start-to: 1.5;
   --blyrics-highlight-swipe-end-to: 1.52;
-  /* Sweep masks spike GPU use and flicker on WebView2. Keep the cheaper highlight fade. */
-  --blyrics-animate-highlight-swipe: 0;
+  /* Keep the moving sweep, but stretch its timing to reduce GPU spikes and flicker. */
+  --blyrics-animate-highlight-swipe: 1;
+  --blyrics-swipe-duration-ratio: 3;
   --blyrics-animate-highlight-glow: 0;
   --blyrics-animate-highlight-fade: 1;
   --blyrics-animate-scroll: 1;
