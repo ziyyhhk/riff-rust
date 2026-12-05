@@ -1187,6 +1187,7 @@ pub fn list_themes() -> Vec<serde_json::Value> {
                     "file": format!("{}.css", path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()),
                     "enabled": is_enabled,
                     "path": path.to_string_lossy(),
+                    "css": fs::read_to_string(&path).unwrap_or_default(),
                 }));
             }
         }
@@ -1205,7 +1206,12 @@ pub fn import_themes(paths: Vec<String>) -> Vec<serde_json::Value> {
             if let Some(name) = src.file_name() {
                 let _ = fs::copy(&src, dir.join(name));
                 let id = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-                out.push(serde_json::json!({ "id": id, "name": id, "enabled": false }));
+                out.push(serde_json::json!({
+                    "id": id,
+                    "name": id,
+                    "enabled": false,
+                    "css": fs::read_to_string(&src).unwrap_or_default(),
+                }));
             }
         }
     }

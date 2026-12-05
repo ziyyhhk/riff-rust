@@ -1510,9 +1510,12 @@ window.currentWaveFocusedIndex = currentWaveFocusedIndex;
   function syncBgVideoPlayback() {
     const v = document.querySelector('#custom-bg video');
     if (!v) return;
-    const hidden = document.hidden || document.body.classList.contains('perf');
+    const hidden = document.hidden ||
+      document.body.classList.contains('perf') ||
+      document.body.classList.contains('settings-open');
     if (hidden) v.pause(); else v.play().catch(() => {});
   }
+  window.syncBgVideoPlayback = syncBgVideoPlayback;
   document.addEventListener('visibilitychange', syncBgVideoPlayback);
   if (window.electronAPI && window.electronAPI.onWindowVisibility) window.electronAPI.onWindowVisibility(() => syncBgVideoPlayback());
 
@@ -2189,6 +2192,7 @@ window.currentWaveFocusedIndex = currentWaveFocusedIndex;
       localStorage.setItem('riff_lyrics_fullscreen_only', next ? '1' : '0');
       document.body.classList.toggle('lyrics-fullscreen-only', next);
       updateRightPanelCredits(state.currentTrack);
+      window.syncRightPanelLyricsForCurrentTrack();
     });
   }
 

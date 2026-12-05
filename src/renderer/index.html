@@ -5274,8 +5274,10 @@ body:not(.home-next-to-search) .bs-home-circle { display: none !important; }
       });
       const loadFiredBeforeScripts = document.readyState === 'complete';
       try {
-        await import('vendor/braccato/element.js');
-      } catch (_) {}
+        await import('./vendor/braccato/element.js');
+      } catch (error) {
+        console.error('[Riff] Failed to load Braccato renderer:', error);
+      }
       for (const src of scripts) {
         await loadScript(src);
       }

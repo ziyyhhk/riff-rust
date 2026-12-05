@@ -2321,16 +2321,34 @@ async fn proxy_test(State(_state): State<Shared>, Json(body): Json<Value>) -> Re
 
 // ------------------------------------------------------------------ lyrics
 
-async fn save_custom_lyrics(State(_state): State<Shared>, Json(body): Json<Value>) -> Response {
-    let title = body.get("title").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let artist = body.get("artist").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let lyrics = body.get("lyrics").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    if title.is_empty() || lyrics.is_empty() {
-        return json_err(StatusCode::BAD_REQUEST, "missing title or lyrics");
+async fn save_custom_lyrics(State(_state): State<Shared>, Query(q): Query<HashMap<String, String>>, Json(body): Json<Value>) -> Response {
+    let title = body.get("title").and_then(|v| v.as_str())
+        .or_else(|| q.get("title").map(|s| s.as_str()))
+        .unwrap_or("").trim().to_string();
+    let artist = body.get("artist").and_then(|v| v.as_str())
+        .or_else(|| q.get("artist").map(|s| s.as_str()))
+        .unwrap_or("").trim().to_string();
+    let Some(lyrics) = body.get("lyrics").and_then(|v| v.as_str()) else {
+        return json_err(StatusCode::BAD_REQUEST, "missing or invalid lyrics");
+    };
+    let lyrics = lyrics.to_string();
+    if title.is_empty() {
+        return json_err(StatusCode::BAD_REQUEST, "missing title");
     }
     let safe = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ' { c } else { '_' }).collect::<String>();
     let dir = util::data_dir().join("custom-lyrics");
     let _ = fs::create_dir_all(&dir);
+    if lyrics.trim().is_empty() {
+        for ext in ["lrc", "txt"] {
+            let path = dir.join(format!("{} - {}.{ext}", safe(&artist).trim(), safe(&title).trim()));
+            match fs::remove_file(&path) {
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return json_err(StatusCode::INTERNAL_SERVER_ERROR, &format!("could not remove lyrics: {e}")),
+            }
+        }
+        return json_ok(json!({ "success": true, "removed": true }));
+    }
     let path = dir.join(format!("{} - {}.lrc", safe(&artist).trim(), safe(&title).trim()));
     match fs::write(&path, lyrics) {
         Ok(_) => json_ok(json!({ "success": true, "path": path.to_string_lossy() })),

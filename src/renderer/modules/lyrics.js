@@ -687,6 +687,15 @@ window.updateLyricsBadge = updateLyricsBadge;
     });
   }
 
+  function syncRightPanelLyricsForCurrentTrack() {
+    const hasLyrics = Boolean(
+      state.lyricsLoaded &&
+      Array.isArray(state.syncedLyrics) &&
+      state.syncedLyrics.some(line => line && !line.isGap && String(line.text || '').trim())
+    );
+    setRightPanelLyricsEmptySmooth(!hasLyrics);
+  }
+  window.syncRightPanelLyricsForCurrentTrack = syncRightPanelLyricsForCurrentTrack;
 
   function setLyricsEmpty(isEmpty) {
     setRightPanelLyricsEmptySmooth(isEmpty);
@@ -757,8 +766,9 @@ window.updateLyricsBadge = updateLyricsBadge;
         if (token !== state.loadToken || !state.currentTrack || (((state.currentTrack.id) || `${artist}:${title}`) !== trackId)) return;
         state.syncedLyrics = cachedWords.fullLines.map(l => {
           const lastW = Array.isArray(l.words) && l.words.length > 0 ? l.words[l.words.length - 1] : null;
-          const lineEnd = (lastW && Number(lastW.end) > Number(l.start)) ? Number(lastW.end) : (Number(l.end) > Number(l.start) ? Number(l.end) : undefined);
-          return { time: l.start, end: lineEnd, text: l.text, words: l.words };
+          const lineStart = Number.isFinite(Number(l.start)) ? Number(l.start) : Number(l.time);
+          const lineEnd = (lastW && Number(lastW.end) > lineStart) ? Number(lastW.end) : (Number(l.end) > lineStart ? Number(l.end) : undefined);
+          return { time: lineStart, end: lineEnd, text: l.text, words: l.words };
         });
         if (cachedWords.provider && !state.isCustomLyrics) state.lyricsProvider = normalizeLyricsProviderClient(cachedWords.provider);
         renderLyricsView();
@@ -804,8 +814,9 @@ window.updateLyricsBadge = updateLyricsBadge;
       const adoptWordLinesDirectly = () => {
         state.syncedLyrics = data.lines.map(l => {
           const lastW = Array.isArray(l.words) && l.words.length > 0 ? l.words[l.words.length - 1] : null;
-          const lineEnd = (lastW && Number(lastW.end) > Number(l.start)) ? Number(lastW.end) : (Number(l.end) > Number(l.start) ? Number(l.end) : undefined);
-          return { time: l.start, end: lineEnd, text: l.text, words: l.words };
+          const lineStart = Number.isFinite(Number(l.start)) ? Number(l.start) : Number(l.time);
+          const lineEnd = (lastW && Number(lastW.end) > lineStart) ? Number(lastW.end) : (Number(l.end) > lineStart ? Number(l.end) : undefined);
+          return { time: lineStart, end: lineEnd, text: l.text, words: l.words };
         });
         if (wordProvider && !state.isCustomLyrics) state.lyricsProvider = wordProvider;
         renderLyricsView();

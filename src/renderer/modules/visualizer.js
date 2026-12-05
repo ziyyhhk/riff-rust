@@ -1552,7 +1552,6 @@ window.scrubProgress = scrubProgress;
     setTimeout(triggerRendererMemoryTrim, 800);
   });
   window.addEventListener('focus', () => setUnfocused(false));
-  setInterval(triggerRendererMemoryTrim, 30 * 1000);
 
 
   function updateScrubberPositionFromEvent(e) {

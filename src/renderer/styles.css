@@ -8723,7 +8723,7 @@ body.mini.mini-lyrics-on #btn-mini-lyrics {
 }
 .settings-pane { flex: 1; min-width: 0; }
 .settings-section.cat-hidden { display: none; }
-.settings-section:not(.cat-hidden) { animation: settingsIn .2s ease; }
+.settings-section:not(.cat-hidden) { animation: none; }
 @keyframes settingsIn { from { opacity: 0; transform: translateY(6px); } }
 @media (max-width: 760px) { .settings-layout { flex-direction: column; } .settings-nav { position: static; flex-direction: row; flex: none; width: 100%; overflow-x: auto; scrollbar-width: none; } .settings-nav-btn { flex: 0 0 auto; padding: 0 calc(14px * var(--font-scale, 1)); } .settings-nav-btn span { display: none; } .settings-nav-btn.active span { display: inline; } }
 .settings-pane .settings-section[data-cat="integrations"] > .settings-section-title,

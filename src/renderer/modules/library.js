@@ -2259,7 +2259,7 @@ window.HomeCache = HomeCache;
     if (typeof updateQueueBadge === 'function') updateQueueBadge();
   }
 
-  function mergeLocalFiles(newTracks) {
+  function mergeLocalFiles(newTracks, notify = true) {
     if (!Array.isArray(newTracks) || newTracks.length === 0) return;
     if (!Array.isArray(state.localFiles)) state.localFiles = [];
     if (!Array.isArray(state.localTracks)) state.localTracks = [];
@@ -2284,12 +2284,12 @@ window.HomeCache = HomeCache;
 
     const existingPaths = new Set(
       [...(state.localFiles || []), ...(state.localTracks || [])]
-        .map(t => t.path || t.filePath || t.url)
+        .map(t => t.path || t.filePath || t.url || t.id)
         .filter(Boolean)
     );
     let added = 0;
     for (const track of newTracks) {
-      const p = track && (track.path || track.filePath || track.url);
+      const p = track && (track.path || track.filePath || track.url || track.id);
       if (track && p && !existingPaths.has(p)) {
         state.localFiles.push(track);
         existingPaths.add(p);
@@ -2306,7 +2306,7 @@ window.HomeCache = HomeCache;
       if (typeof saveLocalTracks === 'function') saveLocalTracks();
     } catch (_) {}
     renderLocalFiles();
-    if (added > 0) {
+    if (notify && added > 0) {
       showToast(`Added ${added} track${added === 1 ? '' : 's'}`);
     }
   }
@@ -2593,11 +2593,21 @@ window.HomeCache = HomeCache;
       const items = await window.electronAPI.importAudioFiles();
       if (!items || items.length === 0) return;
 
-      await fetch(`http://127.0.0.1:${state.serverPort}/api/library-add`, {
+      const addResponse = await fetch(`http://127.0.0.1:${state.serverPort}/api/library-add`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items })
       });
+      if (!addResponse.ok) throw new Error(`Library add failed (${addResponse.status})`);
+      const libraryResponse = await fetch(`http://127.0.0.1:${state.serverPort}/api/library`);
+      if (!libraryResponse.ok) throw new Error(`Library refresh failed (${libraryResponse.status})`);
+      const libraryData = await libraryResponse.json();
+      if (!libraryData || libraryData.success === false || !Array.isArray(libraryData.tracks)) {
+        throw new Error('Library refresh returned an invalid response');
+      }
+      const selectedIds = new Set(items.map(item => item && item.id).filter(Boolean));
+      const importedTracks = libraryData.tracks.filter(track => track && selectedIds.has(track.id));
+      mergeLocalFiles(importedTracks, false);
 
       if (state.currentView === 'local') renderLocalView(true);
 

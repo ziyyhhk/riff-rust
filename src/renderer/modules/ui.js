@@ -3218,8 +3218,15 @@ window.ensureAboutSupportStyles = ensureAboutSupportStyles;
   }
 
   var settingsCloseTimer = null;
+  var settingsBgVideoResume = null;
   function openSettingsModal(cat) {
     if (!el.viewSettings) return;
+    if (!document.body.classList.contains('settings-open')) {
+      const bgVideo = document.querySelector('#custom-bg video');
+      settingsBgVideoResume = bgVideo ? !bgVideo.paused : null;
+    }
+    document.body.classList.add('settings-open');
+    if (typeof window.syncBgVideoPlayback === 'function') window.syncBgVideoPlayback();
     if (typeof resetSettingsSearch === 'function') resetSettingsSearch();
     if (settingsCloseTimer) { clearTimeout(settingsCloseTimer); settingsCloseTimer = null; }
     const savedCat = cat || localStorage.getItem('riff_settings_cat');
@@ -3236,6 +3243,17 @@ window.ensureAboutSupportStyles = ensureAboutSupportStyles;
     }, 60);
   }
   function closeSettingsModal() {
+    const wasSettingsOpen = document.body.classList.contains('settings-open');
+    document.body.classList.remove('settings-open');
+    if (wasSettingsOpen && typeof window.syncBgVideoPlayback === 'function') {
+      if (settingsBgVideoResume === false) {
+        const bgVideo = document.querySelector('#custom-bg video');
+        if (bgVideo) bgVideo.pause();
+      } else {
+        window.syncBgVideoPlayback();
+      }
+      settingsBgVideoResume = null;
+    }
     if (typeof resetSettingsSearch === 'function') resetSettingsSearch();
     if (typeof updateAboutSupportLottieState === 'function') updateAboutSupportLottieState(false);
     const btnSbSettings = document.getElementById('btn-sb-settings');
@@ -6191,7 +6209,8 @@ function bindCoverHoldZoom(wrapEl) {
 
 
   function syncAllThemeToggleIndicators() {
-    document.querySelectorAll('.theme-mode-toggle, .theme-mode-selector').forEach(group => {
+    const groups = Array.from(document.querySelectorAll('.theme-mode-toggle, .theme-mode-selector'));
+    const entries = groups.map(group => {
       let ind = group.querySelector('.theme-toggle-indicator');
       if (!ind) {
         ind = document.createElement('div');
@@ -6199,19 +6218,26 @@ function bindCoverHoldZoom(wrapEl) {
         group.prepend(ind);
       }
       group.classList.add('has-indicator');
-      const activeBtn = group.querySelector('.theme-mode-btn.active');
-      if (!activeBtn) {
-        ind.style.opacity = '0';
-        return;
-      }
+      return { group, ind, activeBtn: group.querySelector('.theme-mode-btn.active') };
+    });
+    const layouts = entries.map(({ group, ind, activeBtn }) => {
+      if (!activeBtn) return { ind, visible: false };
       const gRect = group.getBoundingClientRect();
       const bRect = activeBtn.getBoundingClientRect();
-      if (bRect.width > 0) {
-        ind.style.opacity = '1';
-        ind.style.transform = `translateX(${bRect.left - gRect.left}px)`;
-        ind.style.width = `${bRect.width}px`;
-      }
+      return {
+        ind,
+        visible: bRect.width > 0,
+        x: bRect.left - gRect.left,
+        width: bRect.width
+      };
     });
+    for (const entry of layouts) {
+      entry.ind.style.opacity = entry.visible ? '1' : '0';
+      if (entry.visible) {
+        entry.ind.style.transform = `translateX(${entry.x}px)`;
+        entry.ind.style.width = `${entry.width}px`;
+      }
+    }
   }
   window.syncAllThemeToggleIndicators = syncAllThemeToggleIndicators;
   document.addEventListener('click', (e) => {

@@ -143,10 +143,10 @@
       const items = await invoke('local_file_metadata', { paths: files });
       return (items || []).map(it => {
         if (it && it.coverPath) {
-          it.cover = convertFileSrc(it.coverPath);
-          it.thumbnail = convertFileSrc(it.coverPath);
+          it.cover = tauri.core.convertFileSrc(it.coverPath);
+          it.thumbnail = tauri.core.convertFileSrc(it.coverPath);
         }
-        if (it && it.path) it.url = convertFileSrc(it.path);
+        if (it && it.path) it.url = tauri.core.convertFileSrc(it.path);
         return it;
       });
     },
@@ -157,10 +157,10 @@
       const items = await invoke('local_file_metadata', { paths: [dir] });
       return (items || []).map(it => {
         if (it && it.coverPath) {
-          it.cover = convertFileSrc(it.coverPath);
-          it.thumbnail = convertFileSrc(it.coverPath);
+          it.cover = tauri.core.convertFileSrc(it.coverPath);
+          it.thumbnail = tauri.core.convertFileSrc(it.coverPath);
         }
-        if (it && it.path) it.url = convertFileSrc(it.path);
+        if (it && it.path) it.url = tauri.core.convertFileSrc(it.path);
         return it;
       });
     },
