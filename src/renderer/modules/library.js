@@ -2659,6 +2659,36 @@ window.HomeCache = HomeCache;
     return src;
   }
 
+  function extractYouTubeVideoId(track) {
+    if (!track) return null;
+    const fields = [track.id, track.videoId, track.resolvedYtId, track.url, track.file, track.path];
+    const isRejected = (id) => /^\d+$/.test(id) || /^local_[0-9a-f]+$/i.test(id);
+    const scan = (text, re) => {
+      re.lastIndex = 0;
+      let match;
+      while ((match = re.exec(text)) !== null) {
+        if (!isRejected(match[1])) return match[1];
+      }
+      return null;
+    };
+    const tokenRe = /(?:^|[^A-Za-z0-9_-])([A-Za-z0-9_-]{11})(?=$|[^A-Za-z0-9_-])/g;
+    for (const field of fields) {
+      if (field === null || field === undefined) continue;
+      const id = scan(String(field), tokenRe);
+      if (id) return id;
+    }
+    // Cached ids embed the video id between hyphens (riff-<id>-mp3). Hyphens
+    // are valid id chars, so only retry as separators when the strict scan
+    // above found nothing.
+    const segmentRe = /(?:^|-)([A-Za-z0-9_-]{11})(?=-|$)/g;
+    for (const field of fields) {
+      if (field === null || field === undefined) continue;
+      const id = scan(String(field), segmentRe);
+      if (id) return id;
+    }
+    return null;
+  }
+
   function getTrackThumbUrl(track) {
     if (!track) return '';
     const o = getTrackArt(track).cover;
@@ -2666,9 +2696,8 @@ window.HomeCache = HomeCache;
     if (track.localThumbnail) return track.localThumbnail;
     const base = track.thumbnail || track.cover || track.image || track.artworkUrl || '';
     if (base) return proxiedThumb(base, track);
-    if (track.id && /^[a-zA-Z0-9_-]{11}$/.test(track.id)) {
-      return `https://i.ytimg.com/vi/${track.id}/hqdefault.jpg`;
-    }
+    const ytId = extractYouTubeVideoId(track);
+    if (ytId) return `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
     return '';
   }
 

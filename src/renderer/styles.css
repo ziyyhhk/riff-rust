@@ -4022,7 +4022,7 @@ body.m3-cover-on .artwork-wrapper {
 .play-loading-dots {
   position: absolute;
   inset: 0;
-  display: inline-flex;
+  display: none;
   align-items: center;
   justify-content: center;
   opacity: 0;
@@ -4051,6 +4051,7 @@ body.m3-cover-on .artwork-wrapper {
   visibility: visible !important;
 }
 .btn-play-pause:is(.is-loading, .buffering) .play-loading-dots {
+  display: inline-flex;
   opacity: 1 !important;
   transform: scale(1) !important;
 }
@@ -8961,6 +8962,7 @@ body.perf [class*="mesh"], body.perf #mesh-gradient, body.perf .bg-mesh-layer, b
 body.perf .m3-dropdown-menu, body.perf .m3-dropdown.open .m3-dropdown-menu { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: var(--md-sys-color-surface-container-high-solid, #28292C) !important; transition: none !important; }
 body.unfocused *, body.unfocused *::before, body.unfocused *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 body.unfocused [class*="mesh"], body.unfocused #mesh-gradient, body.unfocused .bg-mesh-layer { animation-play-state: paused !important; }
+body:not(.is-playing) .bg-mesh-layer, .modal-backdrop.hidden .mesh-preview-bg { animation-play-state: paused !important; }
 body.unfocused .m3-dropdown-menu, body.unfocused .m3-dropdown.open .m3-dropdown-menu { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: var(--md-sys-color-surface-container-high-solid, #28292C) !important; }
 body.app-paused *,
 body.app-paused *::before,
@@ -19007,6 +19009,7 @@ body.cover-bg-on :is(.sidebar, .playbar, .top-nav, .right-panel) {
       }
       body:not(.cover-bg-drift) .cover-bg-blob,
       body.perf .cover-bg-blob,
+      body:not(.is-playing) .cover-bg-blob,
       body.app-paused .cover-bg-blob {
         animation-play-state: paused !important;
       }

@@ -68,6 +68,26 @@ test('settings modal suspends and restores the custom background video', () => {
   assert.ok(close.includes('bgVideo.pause()'), 'restoring pre-open state must explicitly preserve a paused video');
 });
 
+test('decorative animations stop while idle or hidden', () => {
+  assert.match(
+    styles,
+    /\.play-loading-dots\s*\{[^}]*display:\s*none;/,
+    'the invisible playbar spinner must not keep animating'
+  );
+  assert.ok(
+    styles.includes('body:not(.is-playing) .bg-mesh-layer'),
+    'the blurred mesh layer must pause when nothing is playing'
+  );
+  assert.ok(
+    styles.includes('body:not(.is-playing) .cover-bg-blob'),
+    'the blurred cover-background blobs must pause when nothing is playing'
+  );
+  assert.ok(
+    styles.includes('.modal-backdrop.hidden .mesh-preview-bg'),
+    'the mesh preview must pause while its modal is hidden'
+  );
+});
+
 test('settings categories do not animate the entire large section', () => {
   assert.ok(
     styles.includes('.settings-section:not(.cat-hidden) { animation: none; }'),
