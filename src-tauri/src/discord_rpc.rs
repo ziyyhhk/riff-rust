@@ -25,6 +25,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 const CLIENT_ID: &str = "1520100510877749358";
+/// Public logo asset, pinned to the release tag that ships it.
+const LOGO_URL: &str =
+    "https://raw.githubusercontent.com/ziyyhhk/riff-rust/v0.1.36/assets/riff-rust-logo.png";
 const RECONNECT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(100);
 const MAX_PACKET: usize = 64 * 1024;
@@ -406,11 +409,14 @@ fn activity_from(value: &Value) -> Value {
                 activity["state"] = json!(state.chars().take(128).collect::<String>());
             }
         }
-        if let Some(thumb) = value.get("thumbnail").and_then(Value::as_str) {
-            if thumb.starts_with("https://") {
-                activity["assets"] = json!({ "large_image": thumb, "large_text": "Riff Rust" });
-            }
-        }
+        let thumb = value
+            .get("thumbnail")
+            .and_then(Value::as_str)
+            .filter(|thumb| thumb.starts_with("https://"));
+        activity["assets"] = json!({
+            "large_image": thumb.unwrap_or(LOGO_URL),
+            "large_text": "Riff Rust",
+        });
         if let Some(url) = value.get("url").and_then(Value::as_str) {
             if url.starts_with("https://") && url.len() <= 512 {
                 activity["buttons"] = json!([{ "label": "Open Riff Rust", "url": url }]);
@@ -455,11 +461,24 @@ fn activity_from(value: &Value) -> Value {
             activity["buttons"] = json!([{ "label": "Listen", "url": url }]);
         }
     }
-    if let Some(thumb) = value.get("thumbnail").and_then(Value::as_str) {
-        if thumb.starts_with("https://") || thumb.starts_with("http://") {
-            activity["assets"] = json!({ "large_image": thumb, "large_text": title });
-        }
-    }
+    let thumb = value
+        .get("thumbnail")
+        .and_then(Value::as_str)
+        .filter(|thumb| thumb.starts_with("https://") || thumb.starts_with("http://"));
+    activity["assets"] = match thumb {
+        Some(thumb) => json!({
+            "large_image": thumb,
+            "large_text": title,
+            "small_image": LOGO_URL,
+            "small_text": "Riff Rust",
+        }),
+        None => json!({
+            "large_image": LOGO_URL,
+            "large_text": "Riff Rust",
+            "small_image": LOGO_URL,
+            "small_text": "Riff Rust",
+        }),
+    };
     activity
 }
 

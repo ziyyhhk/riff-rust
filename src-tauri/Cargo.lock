@@ -3024,7 +3024,7 @@ dependencies = [
 
 [[package]]
 name = "riff-rust"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "axum",
  "futures-util",
