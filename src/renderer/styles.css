@@ -1035,6 +1035,13 @@ body.perf .app-icon-option-box {
   color: var(--md-sys-color-on-surface);
 }
 
+#btn-rail-expand-lib .rail-riff-logo {
+  width: 22px;
+  height: 22px;
+  display: block;
+  object-fit: contain;
+}
+
 .rail-drawer {
   position: absolute;
   left: 80px;

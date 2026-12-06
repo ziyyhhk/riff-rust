@@ -35,6 +35,20 @@ test('all primary Riff marks use the same R logo', () => {
   assert.match(homeIcon, /<image\b/, '01-default.svg must draw the embedded R logo');
 });
 
+test('library rail button uses the transparent R mark', () => {
+  const html = readText(path.join('src', 'renderer', 'index.html'));
+  const start = html.indexOf('id="btn-rail-expand-lib"');
+  assert.ok(start >= 0, 'the library rail button must exist');
+  const button = html.slice(start, html.indexOf('</button>', start));
+
+  assert.ok(button.includes('class="rail-riff-logo"'), 'the rail button must use the Riff mark');
+  assert.ok(button.includes('src="../../assets/riff.svg"'), 'the rail mark must use the transparent R SVG');
+  assert.ok(!button.includes('<svg'), 'the generic library glyph must be gone');
+
+  const css = readText(path.join('src', 'renderer', 'styles.css'));
+  assert.ok(css.includes('#btn-rail-expand-lib .rail-riff-logo'), 'the rail mark needs an explicit size');
+});
+
 test('About section shows Riff Rust branding without the old Riff wordmark', () => {
   const html = readText(path.join('src', 'renderer', 'index.html'));
   const start = html.indexOf('id="settings-section-about"');
