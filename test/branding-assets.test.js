@@ -23,11 +23,16 @@ test('riff.svg embeds the Rust R logo as a self-contained SVG', () => {
   assert.deepEqual(external, [], 'riff.svg must not reference the old external logo path');
 });
 
-test('icon.png is the same R logo as riff-rust-logo.png', () => {
-  const icon = readBytes(path.join('assets', 'icon.png'));
+test('all primary Riff marks use the same R logo', () => {
   const logo = readBytes(path.join('assets', 'riff-rust-logo.png'));
 
-  assert.ok(icon.equals(logo), 'assets/icon.png must be byte-for-byte the R logo');
+  for (const rel of ['assets/icon.png', 'assets/riff-emblem.png']) {
+    assert.ok(readBytes(rel).equals(logo), `${rel} must be byte-for-byte the R logo`);
+  }
+
+  const homeIcon = readText(path.join('assets', '01-default.svg'));
+  assert.ok(homeIcon.includes('data:image/png;base64,'), '01-default.svg must embed the R logo');
+  assert.match(homeIcon, /<image\b/, '01-default.svg must draw the embedded R logo');
 });
 
 test('About section shows Riff Rust branding without the old Riff wordmark', () => {
