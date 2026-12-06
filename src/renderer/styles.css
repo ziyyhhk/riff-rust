@@ -1042,6 +1042,18 @@ body.perf .app-icon-option-box {
   object-fit: contain;
 }
 
+.sb-collapse-riff-logo {
+  width: 18px;
+  height: 18px;
+  display: block;
+  flex: 0 0 auto;
+  object-fit: contain;
+}
+
+#sidebar #btn-rail-expand-lib .nav-indicator > .rail-riff-logo {
+  display: block !important;
+}
+
 .rail-drawer {
   position: absolute;
   left: 80px;
@@ -16115,7 +16127,7 @@ body.hide-sp-table-cols .track-row-col-date {
 body:not(.sidebar-expanded) #sidebar .sidebar-nav .nav-indicator { width: 48px !important; height: 48px !important; display: flex !important; align-items: center !important; justify-content: center !important; }
 
 #sidebar .nav-item::before, #sidebar .nav-item::after, #sidebar .nav-indicator::before, #sidebar .nav-indicator::after { content: none !important; display: none !important; }
-#sidebar .nav-indicator > *:not(svg:first-of-type):not(.nav-badge) { display: none !important; }
+#sidebar .nav-indicator > *:not(svg:first-of-type):not(.rail-riff-logo):not(.nav-badge) { display: none !important; }
 #sidebar #nav-discover .nav-indicator > .nav-home-app-icon { display: block !important; }
 #sidebar .nav-item > *:not(.nav-indicator):not(.nav-item-label):not(.sb-home-banner-content):not(.sb-home-banner-fx):not(.ripple-host) { display: none !important; }
 

@@ -23,16 +23,17 @@ test('riff.svg embeds the Rust R logo as a self-contained SVG', () => {
   assert.deepEqual(external, [], 'riff.svg must not reference the old external logo path');
 });
 
-test('all primary Riff marks use the same R logo', () => {
-  const logo = readBytes(path.join('assets', 'riff-rust-logo.png'));
+test('all primary Riff marks use the background-free R mark', () => {
+  const mark = readBytes(path.join('assets', 'riff-mark.png'));
 
   for (const rel of ['assets/icon.png', 'assets/riff-emblem.png']) {
-    assert.ok(readBytes(rel).equals(logo), `${rel} must be byte-for-byte the R logo`);
+    assert.ok(readBytes(rel).equals(mark), `${rel} must be byte-for-byte the transparent R mark`);
   }
 
   const homeIcon = readText(path.join('assets', '01-default.svg'));
-  assert.ok(homeIcon.includes('data:image/png;base64,'), '01-default.svg must embed the R logo');
-  assert.match(homeIcon, /<image\b/, '01-default.svg must draw the embedded R logo');
+  assert.ok(homeIcon.includes('data:image/png;base64,'), '01-default.svg must embed the R mark');
+  assert.match(homeIcon, /<image\b/, '01-default.svg must draw the embedded R mark');
+  assert.equal(homeIcon, readText(path.join('assets', 'riff.svg')), 'the home and Riff marks must stay identical');
 });
 
 test('library rail button uses the transparent R mark', () => {
@@ -42,11 +43,23 @@ test('library rail button uses the transparent R mark', () => {
   const button = html.slice(start, html.indexOf('</button>', start));
 
   assert.ok(button.includes('class="rail-riff-logo"'), 'the rail button must use the Riff mark');
-  assert.ok(button.includes('src="../../assets/riff-mark.png"'), 'the rail mark must use the background-free R');
+  assert.ok(button.includes('src="../../assets/riff.svg"'), 'the rail mark must use the background-free R');
   assert.ok(!button.includes('<svg'), 'the generic library glyph must be gone');
+
+  const collapseStart = html.indexOf('id="btn-sb-collapse"');
+  assert.ok(collapseStart >= 0, 'the library collapse button must exist');
+  const collapse = html.slice(collapseStart, html.indexOf('</button>', collapseStart));
+  assert.ok(collapse.includes('rail-riff-logo'), 'the collapse control must use the Riff mark');
+  assert.ok(collapse.includes('src="../../assets/riff.svg"'), 'the collapse mark must be the background-free R');
+  assert.ok(!collapse.includes('<svg'), 'the old collapse glyph must be gone');
 
   const css = readText(path.join('src', 'renderer', 'styles.css'));
   assert.ok(css.includes('#btn-rail-expand-lib .rail-riff-logo'), 'the rail mark needs an explicit size');
+  assert.ok(css.includes('.sb-collapse-riff-logo'), 'the collapse mark needs an explicit size');
+  assert.ok(
+    css.includes(':not(.rail-riff-logo):not(.nav-badge)'),
+    'the old nav-indicator hide rule must allow the Riff mark'
+  );
 
   const mark = fs.readFileSync(path.join(root, 'assets', 'riff-mark.png'));
   assert.ok(mark.length > 0, 'the transparent R mark asset must exist');
