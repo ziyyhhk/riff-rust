@@ -12,6 +12,7 @@ window.updateLyricsBadge = updateLyricsBadge;
   var tvkBraccatoLastTimeS = -1;
   var tvkBraccatoLastFramePerf = 0;
   var tvkBraccatoLastPlaying = null;
+  var tvkBraccatoTranslationProbeEl = null;
 
   function getTvkBraccatoSongKey() {
     if (!state.currentTrack) return '';
@@ -318,6 +319,20 @@ window.updateLyricsBadge = updateLyricsBadge;
     );
 
     if (useNativeParsed) {
+      // Translations are aligned to state.syncedLyrics, which may have gained
+      // gap rows (and therefore shifted indexes) relative to the natively
+      // parsed lines. Match by line text instead of by index so a parsed line
+      // never inherits a neighbouring line's translation.
+      const translationByText = new Map();
+      if (translations) {
+        for (let i = 0; i < synced.length; i++) {
+          const srcText = synced[i] ? String(synced[i].text || '').trim() : '';
+          const trText = translations[i] ? String(translations[i]) : '';
+          if (srcText && trText.trim() && !translationByText.has(srcText)) {
+            translationByText.set(srcText, trText);
+          }
+        }
+      }
       const mapped = parsed.lyrics.map((line, idx) => {
         const startTimeMs = Number.isFinite(Number(line.startTimeMs)) ? Math.max(0, Math.round(Number(line.startTimeMs))) : 0;
         const durationMs = Number.isFinite(Number(line.durationMs)) ? Math.max(0, Math.round(Number(line.durationMs))) : 0;
@@ -350,8 +365,10 @@ window.updateLyricsBadge = updateLyricsBadge;
             clone.parts = [{ startTimeMs, durationMs: 0, words }];
           }
         }
-        if (translations && translations[idx]) {
-          clone.translation = { text: String(translations[idx]), lang: trLang };
+        const nativeText = typeof line.words === 'string' ? line.words.trim() : '';
+        const nativeTranslation = nativeText ? translationByText.get(nativeText) : '';
+        if (nativeTranslation) {
+          clone.translation = { text: String(nativeTranslation), lang: trLang };
         } else if (line.translation) {
           clone.translation = line.translation;
         }
@@ -438,6 +455,158 @@ window.updateLyricsBadge = updateLyricsBadge;
     return { lyrics: result, songKey, songwriters };
   }
 
+  function getTvkBraccatoRenderedLineElements(view) {
+    const out = [];
+    if (!view) return out;
+    const renderer = view.renderer;
+    if (renderer && Array.isArray(renderer.lines)) {
+      for (let i = 0; i < renderer.lines.length; i++) {
+        const line = renderer.lines[i];
+        const lineEl = line && (line.lyricElement || line.element || line.el);
+        if (lineEl) out.push(lineEl);
+      }
+      if (out.length > 0) return out;
+    }
+    if (typeof view.querySelectorAll === 'function') {
+      try {
+        const nodes = view.querySelectorAll('.blyrics--line');
+        for (let i = 0; i < nodes.length; i++) {
+          if (nodes[i]) out.push(nodes[i]);
+        }
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  function findTvkBraccatoTranslationElement(lineEl) {
+    if (!lineEl) return null;
+    const kids = lineEl.children;
+    if (kids && typeof kids.length === 'number') {
+      for (let i = 0; i < kids.length; i++) {
+        const kid = kids[i];
+        if (kid && kid.classList && kid.classList.contains('blyrics--translated')) return kid;
+      }
+      return null;
+    }
+    if (typeof lineEl.querySelector === 'function') {
+      try { return lineEl.querySelector(':scope > .blyrics--translated'); } catch (_) {}
+      try { return lineEl.querySelector('.blyrics--translated'); } catch (_) {}
+    }
+    return null;
+  }
+
+  function removeTvkBraccatoTranslationElement(lineEl) {
+    const existing = findTvkBraccatoTranslationElement(lineEl);
+    if (!existing) return null;
+    if (typeof existing.remove === 'function') {
+      existing.remove();
+    } else if (lineEl && typeof lineEl.removeChild === 'function') {
+      try { lineEl.removeChild(existing); } catch (_) {}
+    }
+    return existing;
+  }
+
+  function clearTvkBraccatoTranslations(view) {
+    const target = view || tvkBraccatoEl;
+    if (!target) return;
+    const lineEls = getTvkBraccatoRenderedLineElements(target);
+    for (let i = 0; i < lineEls.length; i++) {
+      removeTvkBraccatoTranslationElement(lineEls[i]);
+    }
+    if (typeof target.querySelectorAll === 'function') {
+      try {
+        const strays = target.querySelectorAll('.blyrics--translated');
+        for (let i = 0; i < strays.length; i++) {
+          const node = strays[i];
+          if (node && typeof node.remove === 'function') node.remove();
+        }
+      } catch (_) {}
+    }
+  }
+
+  // Braccato only uses a Lyric's `translation` field as part of a line's
+  // identity; it does not paint it. The consumer hangs the translation off
+  // each built line itself (its injectTranslation helper creates a
+  // `.blyrics--translated.blyrics-content-line` div under the line), and then
+  // asks the renderer to re-measure so scrolling/sweep heights stay correct.
+  // Mirror that here, additionally carrying the inline view's
+  // `.lyric-translation` class so the existing TV alignment/weight rules keep
+  // the same look as the side panel.
+  function applyTvkBraccatoTranslations(view) {
+    if (typeof document === 'undefined') return;
+    const target = view || tvkBraccatoEl || (typeof ensureTvkBraccatoView === 'function' ? ensureTvkBraccatoView() : null);
+    if (!target) return;
+    const translations = (state.trActive && Array.isArray(state.currentTranslations)) ? state.currentTranslations : null;
+    if (!translations) {
+      clearTvkBraccatoTranslations(target);
+      return;
+    }
+    const trLang = state.trLang || 'en';
+    const payloadLyrics = Array.isArray(target.lyrics) ? target.lyrics : null;
+    const lineEls = getTvkBraccatoRenderedLineElements(target);
+    if (lineEls.length === 0) return;
+    let changed = false;
+    for (let i = 0; i < lineEls.length; i++) {
+      const lineEl = lineEls[i];
+      if (!lineEl) continue;
+      const entry = payloadLyrics ? payloadLyrics[i] : null;
+      let text = '';
+      if (entry && entry.translation && entry.translation.text) {
+        text = String(entry.translation.text);
+      } else if (entry && entry.translations && typeof entry.translations === 'object') {
+        const byLang = entry.translations[trLang] || entry.translations[String(trLang).split('-')[0]];
+        if (byLang) text = String(byLang);
+      } else if (!payloadLyrics) {
+        text = translations[i] ? String(translations[i]) : '';
+      }
+      const original = entry && typeof entry.words === 'string' ? entry.words.trim() : '';
+      // Skip blanks and repeats (the provider echoing the source line), the
+      // same way Braccato's own decoration helper refuses to repeat a line.
+      if (!text.trim() || (original && text.trim() === original)) {
+        if (removeTvkBraccatoTranslationElement(lineEl)) changed = true;
+        continue;
+      }
+      const existing = findTvkBraccatoTranslationElement(lineEl);
+      if (existing) {
+        const existingText = existing.textContent != null ? String(existing.textContent) : '';
+        const existingLang = existing.lang || (typeof existing.getAttribute === 'function' ? existing.getAttribute('lang') : '') || '';
+        if (existingText === text && (!existingLang || existingLang === trLang)) {
+          continue;
+        }
+        removeTvkBraccatoTranslationElement(lineEl);
+      }
+      const trDiv = document.createElement('div');
+      trDiv.className = 'blyrics--translated blyrics-content-line lyric-translation';
+      trDiv.dir = 'auto';
+      trDiv.lang = trLang;
+      if (typeof trDiv.setAttribute === 'function') {
+        try {
+          trDiv.setAttribute('lang', trLang);
+          trDiv.setAttribute('dir', 'auto');
+        } catch (_) {}
+      }
+      if (trDiv.dataset) trDiv.dataset.riffTranslation = 'true';
+      trDiv.textContent = text;
+      lineEl.appendChild(trDiv);
+      changed = true;
+    }
+    if (typeof tvkBraccatoTranslationProbeEl !== 'undefined') {
+      tvkBraccatoTranslationProbeEl = lineEls[0] || null;
+    }
+    if (changed && target.renderer && typeof target.renderer.scheduleLyricPositionUpdate === 'function') {
+      try {
+        target.renderer.scheduleLyricPositionUpdate(
+          () => !!state.isTvKaraokeOpen,
+          () => {
+            if (state.isTvKaraokeOpen && typeof tickTvkBraccato === 'function' && el.nativeAudio) {
+              tickTvkBraccato(el.nativeAudio.currentTime || 0, true);
+            }
+          }
+        );
+      } catch (_) {}
+    }
+  }
+
   function resetTvkBraccatoClock() {
     tvkBraccatoLastTimeS = -1;
     tvkBraccatoLastFramePerf = 0;
@@ -464,6 +633,7 @@ window.updateLyricsBadge = updateLyricsBadge;
       noLyrics: payload.lyrics.length === 0
     };
     view.lyrics = payload.lyrics;
+    applyTvkBraccatoTranslations(view);
     if (isNewSong && tvkBraccatoScroller) {
       tvkBraccatoScroller.scrollTop = 0;
     }
@@ -479,6 +649,17 @@ window.updateLyricsBadge = updateLyricsBadge;
     if (!view) return;
     if (computeTvkBraccatoSignature() !== tvkBraccatoLastSig) {
       syncTvkBraccatoLyrics(false);
+    }
+    // Braccato can rebuild its line elements without our signature changing
+    // (reconnect, theme rebuild). A new first line element means the built
+    // lines are bare again, so hang the translations back on them.
+    const tvkRenderer = view.renderer;
+    const tvkFirstLineEl = tvkRenderer && Array.isArray(tvkRenderer.lines) && tvkRenderer.lines.length > 0
+      ? (tvkRenderer.lines[0].lyricElement || tvkRenderer.lines[0].element || tvkRenderer.lines[0].el || null)
+      : null;
+    if (tvkFirstLineEl && tvkFirstLineEl !== tvkBraccatoTranslationProbeEl) {
+      tvkBraccatoTranslationProbeEl = tvkFirstLineEl;
+      applyTvkBraccatoTranslations(view);
     }
     const audio = (state.secondaryAudio && !state.secondaryAudio.paused) ? state.secondaryAudio : el.nativeAudio;
     const isPlaying = Boolean(state.isPlaying && audio && !audio.paused);
@@ -1957,6 +2138,7 @@ window.updateLyricsBadge = updateLyricsBadge;
       } else {
         state.trActive = false;
         state.currentTranslations = null;
+        if (typeof clearTvkBraccatoTranslations === 'function') clearTvkBraccatoTranslations();
       }
       updateLyricsTranslationUI();
       renderLyricsView();
@@ -3118,6 +3300,303 @@ window.updateLyricsBadge = updateLyricsBadge;
   // instead of firing parallel duplicates.
   var lyricsTranslationInFlight = new Map();
 
+  // Curated picker list: endonym + code, in the order shown to the user.
+  var LYRICS_TRANSLATE_LANGUAGES = [
+    { code: 'en', name: 'English', flag: '🇺🇸' },
+    { code: 'es', name: 'Español', flag: '🇪🇸' },
+    { code: 'fr', name: 'Français', flag: '🇫🇷' },
+    { code: 'de', name: 'Deutsch', flag: '🇩🇪' },
+    { code: 'it', name: 'Italiano', flag: '🇮🇹' },
+    { code: 'pt', name: 'Português', flag: '🇵🇹' },
+    { code: 'nl', name: 'Nederlands', flag: '🇳🇱' },
+    { code: 'pl', name: 'Polski', flag: '🇵🇱' },
+    { code: 'tr', name: 'Türkçe', flag: '🇹🇷' },
+    { code: 'ru', name: 'Русский', flag: '🇷🇺' },
+    { code: 'uk', name: 'Українська', flag: '🇺🇦' },
+    { code: 'ar', name: 'العربية', flag: '🇸🇦' },
+    { code: 'fa', name: 'فارسی', flag: '🇮🇷' },
+    { code: 'hi', name: 'हिन्दी', flag: '🇮🇳' },
+    { code: 'ja', name: '日本語', flag: '🇯🇵' },
+    { code: 'ko', name: '한국어', flag: '🇰🇷' },
+    { code: 'zh-CN', name: '中文', flag: '🇨🇳' },
+    { code: 'th', name: 'ไทย', flag: '🇹🇭' },
+    { code: 'vi', name: 'Tiếng Việt', flag: '🇻🇳' },
+    { code: 'id', name: 'Bahasa Indonesia', flag: '🇮🇩' },
+    { code: 'sv', name: 'Svenska', flag: '🇸🇪' },
+    { code: 'da', name: 'Dansk', flag: '🇩🇰' },
+    { code: 'nb', name: 'Norsk', flag: '🇳🇴' },
+    { code: 'fi', name: 'Suomi', flag: '🇫🇮' },
+    { code: 'cs', name: 'Čeština', flag: '🇨🇿' },
+    { code: 'el', name: 'Ελληνικά', flag: '🇬🇷' },
+    { code: 'he', name: 'עברית', flag: '🇮🇱' }
+  ];
+  var lyricsTranslatePickerEl = null;
+  var lyricsTranslatePickerSearchEl = null;
+  var lyricsTranslatePickerListEl = null;
+  var lyricsTranslatePickerOptions = [];
+  var lyricsTranslatePickerAnchor = null;
+  var lyricsTranslatePickerGlobalBound = false;
+
+  function normalizeLyricsTranslateLang(code) {
+    if (!code) return '';
+    const c = String(code).trim();
+    if (!c) return '';
+    const lower = c.toLowerCase();
+    if (lower === 'no') return 'nb';
+    if (lower === 'zh') return 'zh-CN';
+    const found = LYRICS_TRANSLATE_LANGUAGES.find(l => l.code.toLowerCase() === lower);
+    return found ? found.code : '';
+  }
+
+  function getEffectiveLyricsTranslateLang() {
+    const candidates = [];
+    try {
+      if (typeof localStorage !== 'undefined') candidates.push(localStorage.getItem('riff_lyrics_translate_lang'));
+    } catch (_) {}
+    if (typeof state !== 'undefined' && state) {
+      if (state.trLang) candidates.push(state.trLang);
+      if (state.lyricsTranslationLang) candidates.push(state.lyricsTranslationLang);
+    }
+    try {
+      if (typeof localStorage !== 'undefined') {
+        candidates.push(localStorage.getItem('riff_tr_lang'));
+        candidates.push(localStorage.getItem('riff_ui_lang'));
+      }
+    } catch (_) {}
+    for (const candidate of candidates) {
+      const normalized = normalizeLyricsTranslateLang(candidate);
+      if (normalized) return normalized;
+    }
+    return 'en';
+  }
+
+  function isLyricsTranslatePickerOpen() {
+    const root = lyricsTranslatePickerEl;
+    return !!(root && root.classList && root.classList.contains('open') && !root.classList.contains('hidden'));
+  }
+
+  function closeLyricsTranslatePicker() {
+    if (lyricsTranslatePickerEl && lyricsTranslatePickerEl.classList) {
+      lyricsTranslatePickerEl.classList.remove('open');
+      lyricsTranslatePickerEl.classList.add('hidden');
+    }
+    const anchor = lyricsTranslatePickerAnchor;
+    if (anchor && typeof anchor.setAttribute === 'function') {
+      try { anchor.setAttribute('aria-expanded', 'false'); } catch (_) {}
+    }
+  }
+
+  function ensureLyricsTranslatePicker() {
+    if (typeof document === 'undefined') return null;
+    if (lyricsTranslatePickerEl) {
+      if (document.body && typeof document.body.contains === 'function' && !document.body.contains(lyricsTranslatePickerEl)) {
+        document.body.appendChild(lyricsTranslatePickerEl);
+      }
+      return lyricsTranslatePickerEl;
+    }
+    if (!document.body) return null;
+
+    const root = document.createElement('div');
+    root.id = 'lyrics-translate-picker';
+    root.className = 'lyrics-translate-picker m3-dropdown-menu hidden';
+    if (typeof root.setAttribute === 'function') {
+      root.setAttribute('role', 'dialog');
+      root.setAttribute('aria-label', 'Translate lyrics to');
+    }
+
+    const title = document.createElement('div');
+    title.className = 'lyrics-translate-picker-title';
+    title.textContent = 'Translate lyrics to';
+    root.appendChild(title);
+
+    const searchWrap = document.createElement('div');
+    searchWrap.className = 'm3-dropdown-search-wrap';
+    const search = document.createElement('input');
+    search.type = 'text';
+    search.className = 'm3-dropdown-search';
+    search.id = 'lyrics-translate-picker-search';
+    search.placeholder = 'Search language...';
+    if (typeof search.setAttribute === 'function') {
+      search.setAttribute('autocomplete', 'off');
+      search.setAttribute('aria-label', 'Search language');
+    }
+    search.addEventListener('input', () => {
+      const q = String(search.value || '').toLowerCase().trim();
+      lyricsTranslatePickerOptions.forEach(item => {
+        const hay = `${item.name} (${item.code})`.toLowerCase();
+        item.el.style.display = (!q || hay.includes(q) || item.code.toLowerCase().includes(q)) ? '' : 'none';
+      });
+    });
+    search.addEventListener('keydown', (e) => {
+      if (!e) return;
+      if (e.key === 'Escape') {
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        closeLyricsTranslatePicker();
+      } else if (e.key === 'Enter') {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        const first = lyricsTranslatePickerOptions.find(item => item.el.style.display !== 'none');
+        if (first) chooseLyricsTranslateLanguage(first.code);
+      }
+    });
+    searchWrap.appendChild(search);
+    root.appendChild(searchWrap);
+    lyricsTranslatePickerSearchEl = search;
+
+    const list = document.createElement('div');
+    list.className = 'm3-dropdown-list lyrics-translate-picker-list';
+    list.id = 'lyrics-translate-picker-list';
+    lyricsTranslatePickerOptions = [];
+    LYRICS_TRANSLATE_LANGUAGES.forEach(item => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'm3-dropdown-option';
+      btn.dataset.value = item.code;
+      btn.textContent = `${item.name} (${item.code})`;
+      btn.addEventListener('click', (e) => {
+        if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+        chooseLyricsTranslateLanguage(item.code);
+      });
+      list.appendChild(btn);
+      lyricsTranslatePickerOptions.push({ code: item.code, name: item.name, flag: item.flag, el: btn });
+    });
+    root.appendChild(list);
+    lyricsTranslatePickerListEl = list;
+
+    root.addEventListener('click', (e) => {
+      if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+    });
+
+    document.body.appendChild(root);
+    lyricsTranslatePickerEl = root;
+
+    if (!lyricsTranslatePickerGlobalBound && typeof document.addEventListener === 'function') {
+      lyricsTranslatePickerGlobalBound = true;
+      document.addEventListener('click', (e) => {
+        if (!isLyricsTranslatePickerOpen()) return;
+        const target = e && e.target;
+        if (target && lyricsTranslatePickerEl && typeof lyricsTranslatePickerEl.contains === 'function' && lyricsTranslatePickerEl.contains(target)) return;
+        if (target && lyricsTranslatePickerAnchor && typeof lyricsTranslatePickerAnchor.contains === 'function' && lyricsTranslatePickerAnchor.contains(target)) return;
+        closeLyricsTranslatePicker();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e && e.key === 'Escape' && isLyricsTranslatePickerOpen()) closeLyricsTranslatePicker();
+      });
+    }
+    return root;
+  }
+
+  function positionLyricsTranslatePicker(root, anchor) {
+    if (!root || !anchor || typeof anchor.getBoundingClientRect !== 'function') return;
+    try {
+      const rect = anchor.getBoundingClientRect();
+      if (!rect || typeof rect.right !== 'number' || typeof rect.bottom !== 'number') return;
+      const width = root.offsetWidth || 240;
+      const vw = (typeof window !== 'undefined' && window.innerWidth) || (document.documentElement && document.documentElement.clientWidth) || 0;
+      const vh = (typeof window !== 'undefined' && window.innerHeight) || (document.documentElement && document.documentElement.clientHeight) || 0;
+      let left = rect.right - width;
+      if (left < 8) left = 8;
+      if (vw && left + width > vw - 8) left = Math.max(8, vw - width - 8);
+      const menuHeight = root.offsetHeight || 320;
+      let top = rect.bottom + 6;
+      if (vh && top + menuHeight > vh - 8 && typeof rect.top === 'number' && rect.top > menuHeight + 6) {
+        top = rect.top - menuHeight - 6;
+      } else if (vh) {
+        top = Math.max(8, Math.min(top, Math.max(8, vh - menuHeight - 8)));
+      }
+      root.style.left = `${Math.round(left)}px`;
+      root.style.top = `${Math.round(top)}px`;
+      root.style.right = 'auto';
+      root.style.bottom = 'auto';
+    } catch (_) {}
+  }
+
+  function openLyricsTranslatePicker(anchor) {
+    const root = ensureLyricsTranslatePicker();
+    if (!root) return false;
+    let anchorEl = anchor || null;
+    if (!anchorEl && typeof el !== 'undefined' && el && el.btnTranslateLyrics) anchorEl = el.btnTranslateLyrics;
+    // In fullscreen the side-panel button sits behind the TV layer, so anchor
+    // near the TV "more" button that opened the translate menu instead.
+    if (typeof state !== 'undefined' && state && state.isTvKaraokeOpen && typeof document !== 'undefined' && document.getElementById) {
+      const tvMore = document.getElementById('btn-tvk-more');
+      const tvRoot = (typeof el !== 'undefined' && el && el.tvKaraoke) || document.getElementById('tv-karaoke');
+      anchorEl = tvMore || tvRoot || anchorEl;
+    }
+    lyricsTranslatePickerAnchor = anchorEl;
+
+    const effective = getEffectiveLyricsTranslateLang();
+    lyricsTranslatePickerOptions.forEach(item => {
+      const isSel = item.code === effective;
+      item.el.classList.toggle('selected', isSel);
+      item.el.style.display = '';
+      if (isSel && typeof item.el.scrollIntoView === 'function') {
+        try { item.el.scrollIntoView({ block: 'nearest' }); } catch (_) {}
+      }
+    });
+    if (lyricsTranslatePickerSearchEl) {
+      lyricsTranslatePickerSearchEl.value = '';
+      if (typeof lyricsTranslatePickerSearchEl.focus === 'function') {
+        try { lyricsTranslatePickerSearchEl.focus(); } catch (_) {}
+      }
+    }
+    root.classList.remove('hidden');
+    root.classList.add('open');
+    if (anchorEl && typeof anchorEl.setAttribute === 'function') {
+      try { anchorEl.setAttribute('aria-expanded', 'true'); } catch (_) {}
+    }
+    positionLyricsTranslatePicker(root, anchorEl);
+    return true;
+  }
+
+  function chooseLyricsTranslateLanguage(code) {
+    const lang = normalizeLyricsTranslateLang(code);
+    if (!lang) return;
+    const prevLang = getEffectiveLyricsTranslateLang();
+    closeLyricsTranslatePicker();
+    if (typeof state !== 'undefined' && state) {
+      state.trLang = lang;
+      state.lyricsTranslationLang = lang;
+      state.trActive = true;
+      // A new target must not keep showing the previous language's lines
+      // while (or if) the new request runs.
+      if (lang !== prevLang) state.currentTranslations = null;
+    }
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('riff_lyrics_translate_lang', lang);
+        localStorage.setItem('riff_tr_lang', lang);
+      }
+    } catch (_) {}
+    if (typeof updateLyricsTranslationUI === 'function') updateLyricsTranslationUI();
+    try {
+      if (typeof document !== 'undefined' && document.getElementById) {
+        const label = document.getElementById('tr-lang-label');
+        const langItem = LYRICS_TRANSLATE_LANGUAGES.find(l => l.code === lang);
+        const inSettingsList = typeof TRANSLATION_LANGUAGES !== 'undefined' && Array.isArray(TRANSLATION_LANGUAGES)
+          ? TRANSLATION_LANGUAGES.some(l => l.code === lang)
+          : false;
+        // The settings dropdown sync above already labels codes it knows;
+        // only fill the label in for picker-only codes (e.g. nb).
+        if (label && langItem && !inSettingsList) {
+          label.textContent = langItem.flag ? `${langItem.flag} ${langItem.name} (${langItem.code})` : `${langItem.name} (${langItem.code})`;
+        }
+      }
+    } catch (_) {}
+    if (typeof fetchAndApplyTranslation === 'function') fetchAndApplyTranslation();
+  }
+
+  function handleTranslateLyricsButtonClick(event) {
+    if (event && typeof event.stopPropagation === 'function') {
+      try { event.stopPropagation(); } catch (_) {}
+    }
+    if (isLyricsTranslatePickerOpen()) {
+      closeLyricsTranslatePicker();
+      return;
+    }
+    const anchor = (event && (event.currentTarget || event.target)) || (typeof el !== 'undefined' && el ? el.btnTranslateLyrics : null);
+    openLyricsTranslatePicker(anchor || null);
+  }
+
   async function fetchAndApplyTranslation() {
     if (!state.currentTrack || !state.syncedLyrics || state.syncedLyrics.length === 0) return;
     const track = state.currentTrack;
@@ -3129,6 +3608,8 @@ window.updateLyricsBadge = updateLyricsBadge;
       renderLyricsView();
       if (el.nativeAudio) updateSyncedLyricsHighlight(el.nativeAudio.currentTime || 0);
       if (typeof layoutLyricsCascade === 'function') layoutLyricsCascade(state.lastActiveLyricIdx, true);
+      if (typeof syncTvkBraccatoLyrics === 'function') syncTvkBraccatoLyrics(true);
+      if (typeof applyTvkBraccatoTranslations === 'function') applyTvkBraccatoTranslations();
       return;
     }
     if (lyricsTranslationInFlight.has(cacheKey)) return;
@@ -3168,6 +3649,8 @@ window.updateLyricsBadge = updateLyricsBadge;
           renderLyricsView();
           if (el.nativeAudio) updateSyncedLyricsHighlight(el.nativeAudio.currentTime || 0);
           if (typeof layoutLyricsCascade === 'function') layoutLyricsCascade(state.lastActiveLyricIdx, true);
+          if (typeof syncTvkBraccatoLyrics === 'function') syncTvkBraccatoLyrics(true);
+          if (typeof applyTvkBraccatoTranslations === 'function') applyTvkBraccatoTranslations();
         }
       }
     } catch (e) {
@@ -4418,17 +4901,8 @@ window.updateLyricsBadge = updateLyricsBadge;
   }
 
   if (el.btnTranslateLyrics) {
-    el.btnTranslateLyrics.addEventListener('click', () => {
-      state.trActive = !state.trActive;
-      updateLyricsTranslationUI();
-      if (state.trActive) {
-        fetchAndApplyTranslation();
-      } else {
-        state.currentTranslations = null;
-        renderLyricsView();
-        if (el.nativeAudio) updateSyncedLyricsHighlight(el.nativeAudio.currentTime || 0);
-      }
-      if (typeof layoutLyricsCascade === 'function') layoutLyricsCascade(state.lastActiveLyricIdx, true);
+    el.btnTranslateLyrics.addEventListener('click', (event) => {
+      handleTranslateLyricsButtonClick(event);
     });
   }
 

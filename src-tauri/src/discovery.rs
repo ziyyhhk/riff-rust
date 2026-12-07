@@ -1033,11 +1033,7 @@ pub async fn vibe(state: &Shared, body: &Value) -> Value {
                             for item in items {
                                 let title = item.get("title").and_then(|v| v.as_str()).unwrap_or("");
                                 let duration = item.get("duration").and_then(|v| v.as_u64()).unwrap_or(0);
-                                let cover = item
-                                    .get("album")
-                                    .and_then(|a| a.get("cover_big").or_else(|| a.get("cover_medium")))
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("");
+                                let cover = deezer_cover_url(item);
                                 if title.is_empty() || name.is_empty() {
                                     continue;
                                 }
@@ -1440,11 +1436,7 @@ pub async fn hot(state: &Shared, _query: &HashMap<String, String>) -> Value {
             String::new(),
             title.to_string(),
             artist.to_string(),
-            item.get("album")
-                .and_then(|a| a.get("cover_big").or_else(|| a.get("cover_medium")))
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
+            deezer_cover_url(&item).to_string(),
             item.get("duration").and_then(|v| v.as_u64()).unwrap_or(0),
             "youtube",
             "deezer",
@@ -1506,6 +1498,29 @@ fn artist_names_match(candidate: &str, target: &str) -> bool {
         .any(|part| normalize_artist(part) == target_key)
 }
 
+/// Cover URL for a Deezer track or album item.
+///
+/// Deezer track items nest the cover under `album`; album items carry the
+/// fields at top level. Check the nested album object first, then the item
+/// itself, so track shapers do not emit empty covers by reading the cover
+/// at the top level of a track item.
+fn deezer_cover_url<'a>(item: &'a Value) -> &'a str {
+    const COVER_KEYS: [&str; 5] = [
+        "cover_big", "cover_xl", "cover_medium", "cover_small", "cover",
+    ];
+    for src in [item.get("album"), Some(item)] {
+        let Some(src) = src else { continue };
+        for key in COVER_KEYS {
+            if let Some(url) = src.get(key).and_then(|v| v.as_str()) {
+                if !url.is_empty() {
+                    return url;
+                }
+            }
+        }
+    }
+    ""
+}
+
 /// Album ids emitted to the renderer. The `/api/albums/tracks` handler
 /// strips a leading "dz-" and reads the rest as a numeric Deezer album id,
 /// so ids must be "dz-{numeric}" — the old "dz-album-{numeric}" produced
@@ -1565,11 +1580,7 @@ pub async fn artist(state: &Shared, query: &HashMap<String, String>) -> Value {
                     if title.is_empty() {
                         continue;
                     }
-                    let cover = item
-                        .get("cover_big")
-                        .or_else(|| item.get("cover_medium"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
+                    let cover = deezer_cover_url(item);
                     let explicit = item.get("explicit_lyrics").and_then(|v| v.as_bool()).unwrap_or(false);
                     tracks.push(json_track(
                         format!("dz-{}", item.get("id").and_then(|v| v.as_u64()).unwrap_or(0)),
@@ -1601,11 +1612,7 @@ pub async fn artist(state: &Shared, query: &HashMap<String, String>) -> Value {
                         .and_then(|v| v.as_str())
                         .and_then(|d| d.get(..4).map(String::from))
                         .unwrap_or_default();
-                    let rank_cover = item
-                        .get("cover_big")
-                        .or_else(|| item.get("cover_medium"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
+                    let rank_cover = deezer_cover_url(item);
                     let record_type = item.get("record_type").and_then(|v| v.as_str()).unwrap_or("album").to_string();
                     albums.push(json!({
                         "id": deezer_album_id(item.get("id").and_then(|v| v.as_u64()).unwrap_or(0)),
@@ -1683,7 +1690,7 @@ pub async fn artist(state: &Shared, query: &HashMap<String, String>) -> Value {
 
 #[cfg(test)]
 mod artist_tests {
-    use super::{artist_names_match, deezer_album_id};
+    use super::{artist_names_match, deezer_album_id, deezer_cover_url};
 
     #[test]
     fn artist_match_is_case_and_whitespace_tolerant() {
@@ -1704,5 +1711,38 @@ mod artist_tests {
         // Mirrors server::album_tracks, which strips "dz-" and reads the
         // remainder as the numeric Deezer album id.
         assert_eq!(id.strip_prefix("dz-"), Some("302127"));
+    }
+
+    #[test]
+    fn deezer_cover_url_reads_nested_album_cover_on_tracks() {
+        // Deezer artist top tracks: cover lives under item.album, not at
+        // the top level of the track item.
+        let track = serde_json::json!({
+            "id": 2544628,
+            "title": "Island In The Sun",
+            "album": { "cover_big": "big.jpg", "cover_medium": "med.jpg" }
+        });
+        assert_eq!(deezer_cover_url(&track), "big.jpg");
+
+        let xl_only = serde_json::json!({
+            "album": { "cover_xl": "xl.jpg", "cover_medium": "med.jpg" }
+        });
+        assert_eq!(deezer_cover_url(&xl_only), "xl.jpg");
+
+        let small_only = serde_json::json!({ "album": { "cover_small": "small.jpg" } });
+        assert_eq!(deezer_cover_url(&small_only), "small.jpg");
+
+        // Empty strings are skipped in favour of the next key.
+        let empty_big = serde_json::json!({
+            "album": { "cover_big": "", "cover_medium": "med.jpg" }
+        });
+        assert_eq!(deezer_cover_url(&empty_big), "med.jpg");
+
+        // Album items carry the fields at top level.
+        let album_item = serde_json::json!({ "cover_big": "album.jpg" });
+        assert_eq!(deezer_cover_url(&album_item), "album.jpg");
+
+        let no_cover = serde_json::json!({ "title": "x" });
+        assert_eq!(deezer_cover_url(&no_cover), "");
     }
 }

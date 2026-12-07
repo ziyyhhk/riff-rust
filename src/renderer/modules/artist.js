@@ -478,6 +478,62 @@
     return '';
   }
 
+  // Cover for an artist-page track row. Prefer the shared candidate chain
+  // (window.getTrackThumbCandidates / getTrackThumbUrl, guarded like the
+  // album-track code in this file) so createTrackRow's img gets
+  // data-cover-candidates and falls through on a dead URL instead of
+  // placeholdering; fall back to a Deezer-shaped nested album cover, which
+  // the shared chain does not read. Empty only when no candidate exists.
+  function artistTrackCoverUrl(track) {
+    if (!track || typeof track !== 'object') return '';
+    let chainUrl = '';
+    try {
+      if (typeof window !== 'undefined' && window && typeof window.getTrackThumbCandidates === 'function') {
+        const cands = window.getTrackThumbCandidates(track);
+        if (Array.isArray(cands) && cands.length) chainUrl = cands[0] || '';
+      }
+    } catch (_) {}
+    if (!chainUrl) {
+      try {
+        if (typeof getTrackThumbCandidates === 'function') {
+          const cands = getTrackThumbCandidates(track);
+          if (Array.isArray(cands) && cands.length) chainUrl = cands[0] || '';
+        }
+      } catch (_) {}
+    }
+    if (!chainUrl) {
+      try {
+        const url = (typeof window !== 'undefined' && window && typeof window.getTrackThumbUrl === 'function')
+          ? window.getTrackThumbUrl(track)
+          : (typeof getTrackThumbUrl === 'function' ? getTrackThumbUrl(track) : '');
+        chainUrl = url || '';
+      } catch (_) {}
+    }
+    if (chainUrl) return chainUrl;
+    const albumObj = (track.album && typeof track.album === 'object') ? track.album : null;
+    const nested = albumObj
+      ? (albumObj.cover_big || albumObj.cover_xl || albumObj.cover_medium || albumObj.cover_small || albumObj.cover || '')
+      : '';
+    if (nested) return nested;
+    return track.cover_big || track.cover_xl || track.cover_medium || track.cover_small ||
+      track.thumbnail || track.cover || track.image || '';
+  }
+
+  function hydrateArtistTrackArt(track) {
+    if (!track || typeof track !== 'object') return track;
+    const url = artistTrackCoverUrl(track);
+    if (url) {
+      track.thumbnail = url;
+      track.cover = url;
+    }
+    // A Deezer-shaped nested album object is not a displayable album name;
+    // track rows render track.album as text.
+    if (track.album && typeof track.album === 'object') {
+      track.album = track.album.title || track.album.name || '';
+    }
+    return track;
+  }
+
   function normalizeArtistReleasesPayload(payload, cleanName) {
     const fallbackName = String(cleanName || '').trim();
     const empty = { name: fallbackName, avatar: '', banner: '', banners: [], bio: '', fans: 0, tracks: [], albums: [], similarArtists: [] };
@@ -502,7 +558,7 @@
       if (!item || typeof item !== 'object') continue;
       const title = String(item.title || item.name || '').trim();
       if (!title) continue;
-      tracks.push({
+      const trackObj = {
         ...item,
         id: item.id != null ? String(item.id) : '',
         title,
@@ -512,7 +568,12 @@
         duration: Number(item.duration) || (item.durationMs ? Math.round(Number(item.durationMs) / 1000) : 0),
         platform: item.platform || 'youtube',
         source: item.source || item.platform || 'youtube',
-      });
+      };
+      // Shared candidate chain first, then nested album.cover_* (Deezer
+      // track shape), so popular/all-tracks rows fed to createTrackRow
+      // carry a real cover instead of the placeholder.
+      hydrateArtistTrackArt(trackObj);
+      tracks.push(trackObj);
     }
     const albums = [];
     for (const item of rawAlbums) {
@@ -1933,6 +1994,10 @@ function renderClickableArtists(container, rawArtist, hintTrack = null) {
     const currentCanonicalId = state.currentTrack ? getTrackCanonicalId(state.currentTrack) : '';
     const fragment = document.createDocumentFragment();
     for (let idx = 0; idx < sorted.length; idx++) {
+      // Popular rows: hydrate thumbnail/cover from the shared chain (or a
+      // nested Deezer album cover) so createTrackRow emits its
+      // data-cover-candidates img; placeholder only if the chain is empty.
+      hydrateArtistTrackArt(sorted[idx]);
       const row = createTrackRow(sorted[idx], idx, currentCanonicalId, 'artist', sorted, container);
       row.style.setProperty('--row-idx', String(idx));
       fragment.appendChild(row);
@@ -2229,11 +2294,18 @@ function renderClickableArtists(container, rawArtist, hintTrack = null) {
           if (tr.searchQuery) tr.searchQuery = `${tr.artist || cleanName} - ${cleanT}`.trim();
         }
       }
+      // Popular + All tracks rows are rendered from this list (via
+      // renderArtistPopularTracks/renderTracks -> createTrackRow, whose img
+      // carries data-cover-candidates + data-cover-fail="hide"). Hydrate
+      // thumbnail/cover from the shared chain first so a populated first
+      // candidate is used and a dead one falls through the chain.
+      if (tr) hydrateArtistTrackArt(tr);
       return tr;
     });
     if (allTracks.length === 0) {
       const localFallback = collectLocalArtistTracks(cleanName, gatherLocalArtistTrackSources());
       if (localFallback.length > 0) {
+        localFallback.forEach(tr => { if (tr) hydrateArtistTrackArt(tr); });
         allTracks.push(...localFallback);
         // Keep currentArtistData.tracks in sync so createTrackRow's artist
         // click handler (which reads it) resolves/downloads the right list.
