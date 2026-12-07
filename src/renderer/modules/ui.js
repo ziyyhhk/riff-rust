@@ -259,6 +259,53 @@ if (!window._riffExactFetch && typeof window.fetch === 'function') {
     if (fontOptInter) fontOptInter.classList.toggle('active', f === 'inter');
   }
 
+  // Playlist load must never let an empty/stale localStorage copy clobber
+  // playlists saved in storage.json (boot snapshot). The two stores can
+  // diverge when IndexedDB fails or the WebView profile is reset; union by
+  // playlist id and, per playlist, keep the copy with more tracks. The
+  // merged result is written back so the lagging store heals immediately.
+  function loadPlaylistsWithBootMerge() {
+    var local = safeArray('devsize_playlists');
+    var bootPlaylists = [];
+    try {
+      var bootStorage = (window.electronAPI && typeof window.electronAPI.storageInitSync === 'function')
+        ? window.electronAPI.storageInitSync()
+        : null;
+      var raw = bootStorage && bootStorage['devsize_playlists'];
+      if (raw != null) bootPlaylists = JSON.parse(typeof raw === 'string' ? raw : JSON.stringify(raw));
+    } catch (_) {
+      bootPlaylists = [];
+    }
+    if (!Array.isArray(bootPlaylists) || bootPlaylists.length === 0) return local;
+    var byId = new Map();
+    var merged = local.slice();
+    for (var i = 0; i < merged.length; i++) {
+      if (merged[i] && merged[i].id) byId.set(String(merged[i].id), merged[i]);
+    }
+    for (var j = 0; j < bootPlaylists.length; j++) {
+      var bp = bootPlaylists[j];
+      if (!bp || !bp.id) continue;
+      var cur = byId.get(String(bp.id));
+      if (!cur) {
+        merged.push(bp);
+        byId.set(String(bp.id), bp);
+      } else {
+        var bpTracks = Array.isArray(bp.tracks) ? bp.tracks.length : 0;
+        var curTracks = Array.isArray(cur.tracks) ? cur.tracks.length : 0;
+        if (bpTracks > curTracks) {
+          merged[merged.indexOf(cur)] = bp;
+          byId.set(String(bp.id), bp);
+        }
+      }
+    }
+    try {
+      if (JSON.stringify(merged) !== JSON.stringify(local)) {
+        localStorage.setItem('devsize_playlists', JSON.stringify(merged));
+      }
+    } catch (_) {}
+    return merged;
+  }
+
   Object.assign(state, {
     selectedTracks: new Map(),
     lastClickedTrackRow: null,
@@ -320,7 +367,7 @@ if (!window._riffExactFetch && typeof window.fetch === 'function') {
                           vfx: { ...defaultVfx, ...safeJson('devsize_vfx', {}), bassPulse: false, particles: false, soundwaveRings: false, borderGlow: false, backdropBlur: false, crt: false, grain: false, lyricsSpotlight: false },
                           favorites: safeArray('devsize_favorites'),
                           history: safeArray('devsize_history'),
-                          playlists: safeArray('devsize_playlists'),
+                          playlists: loadPlaylistsWithBootMerge(),
                           customPresets: normalizedCustomPresets,
                           localTracks: (safeArray('riff_local_tracks').length > 0 ? safeArray('riff_local_tracks') : safeArray('devsize_local_tracks')).filter(t => {
                             const b = safeJson('riff_removed_local_paths', []);
@@ -612,7 +659,21 @@ if (!window._riffExactFetch && typeof window.fetch === 'function') {
     if (typeof syncTvkSaveButton === 'function') syncTvkSaveButton();
 
     const artWrap = document.getElementById('playbar-artwork-wrapper');
-    const thumb = getTrackThumbUrl(track);
+    const thumbCands = typeof getTrackThumbCandidates === 'function' ? getTrackThumbCandidates(track) : [];
+    const thumb = thumbCands[0] || getTrackThumbUrl(track);
+    const playbarCands = thumbCands.length ? thumbCands : (thumb ? [thumb] : []);
+    const bindPlaybarCover = (imgEl, onExhaust) => {
+      if (!imgEl) return;
+      attachCoverCandidates(imgEl, playbarCands, 'hide');
+      imgEl.dataset.coverBound = '1';
+      imgEl.onerror = () => {
+        if (advanceCoverImg(imgEl, playbarCands)) {
+          if (imgEl === el.playbarArtwork && typeof m3cSetImage === 'function') m3cSetImage(imgEl.src);
+          return;
+        }
+        onExhaust();
+      };
+    };
     if (thumb) {
       if (artWrap) artWrap.classList.add('has-artwork');
       if (el.playbarArtwork) {
@@ -627,51 +688,40 @@ if (!window._riffExactFetch && typeof window.fetch === 'function') {
               }
             }
           };
+          bindPlaybarCover(el.playbarArtwork, () => {
+            if (state.currentTrack && getTrackArt(state.currentTrack).cover) {
+              setTrackArt(state.currentTrack, { cover: undefined });
+              updateRightPanelBanner('');
+              updateThemeFromState();
+            }
+            if (artWrap) artWrap.classList.remove('has-artwork');
+            el.playbarArtwork.removeAttribute('src');
+            el.playbarArtwork.style.display = 'none';
+            if (el.artworkFallback) el.artworkFallback.style.display = 'flex';
+            if (typeof m3cSetImage === 'function') m3cSetImage('');
+          });
           el.playbarArtwork.src = thumb;
           if (typeof m3cSetImage === 'function') m3cSetImage(thumb);
         }
         el.playbarArtwork.style.display = 'block';
-        el.playbarArtwork.onerror = () => {
-          if (state.currentTrack && getTrackArt(state.currentTrack).cover) {
-            setTrackArt(state.currentTrack, { cover: undefined });
-            const defThumb = state.currentTrack.thumbnail || '';
-            el.playbarArtwork.src = defThumb;
-            if (typeof m3cSetImage === 'function') m3cSetImage(defThumb);
-            if (el.rightPanelCover) el.rightPanelCover.src = defThumb;
-            updateRightPanelBanner(defThumb);
-            updateThemeFromState();
-            return;
-          }
-          if (artWrap) artWrap.classList.remove('has-artwork');
-          el.playbarArtwork.removeAttribute('src');
-          el.playbarArtwork.style.display = 'none';
-          if (el.artworkFallback) el.artworkFallback.style.display = 'flex';
-        };
       }
       if (el.artworkFallback) el.artworkFallback.style.display = 'none';
       if (el.rightPanelCover) {
         if (el.rightPanelCover.dataset.loadedThumb !== thumb) {
           el.rightPanelCover.dataset.loadedThumb = thumb;
+          bindPlaybarCover(el.rightPanelCover, () => {
+            if (state.currentTrack && getTrackArt(state.currentTrack).cover) {
+              setTrackArt(state.currentTrack, { cover: undefined });
+              updateRightPanelBanner('');
+              updateThemeFromState();
+            }
+            el.rightPanelCover.style.display = 'none';
+            if (el.rightPanelFallback) el.rightPanelFallback.style.display = 'flex';
+            el.rightPanelArtworkBox?.classList.remove('has-cover');
+          });
           el.rightPanelCover.src = thumb;
         }
         el.rightPanelCover.style.display = 'block';
-        el.rightPanelCover.onerror = () => {
-          if (state.currentTrack && getTrackArt(state.currentTrack).cover) {
-            setTrackArt(state.currentTrack, { cover: undefined });
-            const defThumb = state.currentTrack.thumbnail || '';
-            el.rightPanelCover.src = defThumb;
-            if (el.playbarArtwork) {
-              el.playbarArtwork.src = defThumb;
-              if (typeof m3cSetImage === 'function') m3cSetImage(defThumb);
-            }
-            updateRightPanelBanner(defThumb);
-            updateThemeFromState();
-            return;
-          }
-          el.rightPanelCover.style.display = 'none';
-          if (el.rightPanelFallback) el.rightPanelFallback.style.display = 'flex';
-          el.rightPanelArtworkBox?.classList.remove('has-cover');
-        };
       }
       if (el.rightPanelFallback) el.rightPanelFallback.style.display = 'none';
       el.rightPanelArtworkBox?.classList.add('has-cover');
@@ -1158,9 +1208,11 @@ window.ensureAboutSupportStyles = ensureAboutSupportStyles;
           <div class="search-albums-row">
             ${albums.map(album => {
               const sub = album.year ? `${escapeHtml(album.artist)} · ${escapeHtml(album.year)}` : escapeHtml(album.artist || '');
+              const albCands = typeof getAlbumCoverCandidates === 'function' ? getAlbumCoverCandidates(album) : [];
+              const albCover = albCands[0] || album.cover || '';
               return `
                 <div class="search-album-card" role="button" tabindex="0">
-                  ${album.cover ? `<img class="search-album-cover" src="${escapeHtml(album.cover)}" alt="${escapeHtml(album.title)}" loading="lazy" onerror="this.style.display='none'" />` : '<div class="search-album-cover" style="display:flex;align-items:center;justify-content:center;background:var(--md-sys-color-surface-container-high);"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--md-sys-color-outline);"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>'}
+                  ${albCover ? `<img class="search-album-cover" src="${escapeHtml(albCover)}" alt="${escapeHtml(album.title)}" loading="lazy" data-cover-candidates="${escapeHtml(coverCandidatesAttr(albCands))}" data-cover-fail="hide" />` : '<div class="search-album-cover" style="display:flex;align-items:center;justify-content:center;background:var(--md-sys-color-surface-container-high);"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--md-sys-color-outline);"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>'}
                   <div class="search-album-info">
                     <span class="search-album-title" title="${escapeHtml(album.title)}">${escapeHtml(album.title)}</span>
                     <span class="search-album-sub" title="${sub}">${sub}</span>
@@ -1230,10 +1282,12 @@ window.ensureAboutSupportStyles = ensureAboutSupportStyles;
               const sub = pl.author ? `By ${escapeHtml(pl.author)}` : (pl.trackCount ? `${pl.trackCount} songs` : 'Playlist');
               const isSaved = Array.isArray(state.playlists) && state.playlists.some(p => (pl.url && p.syncUrl === pl.url) || (p.name && p.name.toLowerCase() === (pl.title || '').toLowerCase() && p.tracks && p.tracks.length > 0));
               const addTitle = isSaved ? (typeof t === 'function' ? t('Added to library') : 'Added to library') : (typeof t === 'function' ? t('Add to library') : 'Add to library');
+              const plCands = typeof getAlbumCoverCandidates === 'function' ? getAlbumCoverCandidates(pl) : [];
+              const plCover = plCands[0] || pl.cover || '';
               return `
                 <div class="search-album-card search-playlist-card" role="button" tabindex="0">
                   <div class="search-playlist-cover-wrap">
-                    ${pl.cover ? `<img class="search-album-cover" src="${escapeHtml(pl.cover)}" alt="${escapeHtml(pl.title)}" loading="lazy" onerror="this.style.display='none'" />` : '<div class="search-album-cover" style="display:flex;align-items:center;justify-content:center;background:var(--md-sys-color-surface-container-high);"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--md-sys-color-outline);"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>'}
+                    ${plCover ? `<img class="search-album-cover" src="${escapeHtml(plCover)}" alt="${escapeHtml(pl.title)}" loading="lazy" data-cover-candidates="${escapeHtml(coverCandidatesAttr(plCands))}" data-cover-fail="hide" />` : '<div class="search-album-cover" style="display:flex;align-items:center;justify-content:center;background:var(--md-sys-color-surface-container-high);"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--md-sys-color-outline);"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>'}
                     <button class="search-playlist-add-btn${isSaved ? ' saved' : ''}" type="button" title="${escapeHtml(addTitle)}" aria-label="${escapeHtml(addTitle)}">
                       ${isSaved ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>' : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>'}
                     </button>
@@ -1576,13 +1630,14 @@ window.ensureAboutSupportStyles = ensureAboutSupportStyles;
     const topTrack = tracks[0];
     const topCol = document.getElementById('search-top-result-col');
     if (topCol) {
-      const topThumb = getTrackThumbUrl(topTrack);
+      const topThumbCands = typeof getTrackThumbCandidates === 'function' ? getTrackThumbCandidates(topTrack) : [];
+      const topThumb = topThumbCands[0] || getTrackThumbUrl(topTrack);
       topCol.innerHTML = `
         <div class="section-sub-header">
           <h3 data-i18n>${typeof t === 'function' ? t('Top result') : 'Top result'}</h3>
         </div>
         <div class="search-top-result-card" id="search-top-result-card" role="button" tabindex="0">
-          <img class="search-top-result-cover" src="${escapeHtml(topThumb)}" alt="${escapeHtml(topTrack.title || '')}" onerror="this.style.display='none'" />
+          <img class="search-top-result-cover" src="${escapeHtml(topThumb)}" alt="${escapeHtml(topTrack.title || '')}" data-cover-candidates="${escapeHtml(coverCandidatesAttr(topThumbCands))}" data-cover-fail="hide" />
           <span class="search-top-result-title" title="${escapeHtml(topTrack.title || '')}">${escapeHtml(topTrack.title || 'untitled')}</span>
           <div class="search-top-result-meta">
             <span>Song \u2022 ${escapeHtml(topTrack.artist || 'Unknown Artist')}</span>
@@ -2207,8 +2262,9 @@ window.ensureAboutSupportStyles = ensureAboutSupportStyles;
       btn.className = 'riff-ctx-item' + (it.active ? ' is-active' : '') + (it.danger ? ' danger' : '');
       const lbl = typeof t === 'function' ? t(it.label) : it.label;
       if (it.id === 'reset-audio-source' && it.isNonSearchTrack) {
+        const ctxThumbCands = [...new Set([it.origThumb, ...(typeof getTrackThumbCandidates === 'function' ? getTrackThumbCandidates(track) : [])].filter(Boolean))];
         btn.innerHTML = `
-          ${it.origThumb ? `<img class="riff-ctx-thumb" src="${escapeHtml(it.origThumb)}" alt="" style="width: 32px !important; height: 32px !important; min-width: 32px !important; min-height: 32px !important; border-radius: 4px !important; object-fit: cover !important; flex-shrink: 0 !important; display: block !important; margin-right: 6px;" onerror="this.style.display='none'">` : it.icon}
+          ${it.origThumb ? `<img class="riff-ctx-thumb" src="${escapeHtml(it.origThumb)}" alt="" style="width: 32px !important; height: 32px !important; min-width: 32px !important; min-height: 32px !important; border-radius: 4px !important; object-fit: cover !important; flex-shrink: 0 !important; display: block !important; margin-right: 6px;" data-cover-candidates="${escapeHtml(coverCandidatesAttr(ctxThumbCands))}" data-cover-fail="hide">` : it.icon}
           <div style="display:flex;flex-direction:column;align-items:flex-start;overflow:hidden;text-align:left;line-height:1.2;flex:1;min-width:0;">
             <span>${lbl}</span>
             <small style="display:inline-flex;align-items:center;gap:4px;font-size:10px;opacity:0.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px;">
@@ -2235,6 +2291,7 @@ window.ensureAboutSupportStyles = ensureAboutSupportStyles;
                 const subTxt = btn.querySelector('.riff-ctx-subtitle');
                 const srcIconEl = btn.querySelector('.riff-ctx-source-icon');
                 if (thumbImg && track._sourceMeta.thumbnail) {
+                  attachCoverCandidates(thumbImg, [track._sourceMeta.thumbnail, ...ctxThumbCands], 'hide');
                   thumbImg.src = track._sourceMeta.thumbnail;
                   thumbImg.style.display = 'block';
                 }
@@ -2614,7 +2671,8 @@ window.ensureAboutSupportStyles = ensureAboutSupportStyles;
       }
 
       const isFav = state.favorites.some(f => isSameTrack(f, track));
-      const rowThumb = getTrackThumbUrl(track);
+      const rowThumbCands = typeof getTrackThumbCandidates === 'function' ? getTrackThumbCandidates(track) : [];
+      const rowThumb = rowThumbCands[0] || getTrackThumbUrl(track);
       const isAlbum = context === 'album' && !(state.currentAlbum && (state.currentAlbum.type === 'Daily Mix' || String(state.currentAlbum.id || '').startsWith('daily-mix') || String(state.currentAlbum.id || '').startsWith('dm_')));
       const index = (isAlbum && track.no) ? (Number(track.no) - 1) : idx;
       const albumArtist = (track.albumArtist || '').trim().toLowerCase();
@@ -2663,7 +2721,7 @@ window.ensureAboutSupportStyles = ensureAboutSupportStyles;
       ${!isAlbum ? `
       <div class="track-row-thumb-wrap">
         <svg class="track-row-fallback-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
-        ${rowThumb ? `<img class="track-row-thumb" src="${escapeHtml(rowThumb)}" alt="" decoding="async" onerror="this.style.display='none'">` : ''}
+        ${rowThumb ? `<img class="track-row-thumb" src="${escapeHtml(rowThumb)}" alt="" decoding="async" data-cover-candidates="${escapeHtml(coverCandidatesAttr(rowThumbCands))}" data-cover-fail="hide">` : ''}
       </div>` : ''}
       <div class="track-row-info">
       <div class="track-row-title-row">
@@ -9506,16 +9564,21 @@ function bindCoverHoldZoom(wrapEl) {
 
       const coverEl = document.createElement('div');
       coverEl.className = 'home-compact-cover';
-      const thumbUrl = (typeof getTrackThumbUrl === 'function' ? getTrackThumbUrl(track) : '') || track.thumbnail || track.cover || '';
+      const thumbCands = typeof getTrackThumbCandidates === 'function' ? getTrackThumbCandidates(track) : [];
+      const thumbUrl = thumbCands[0] || (typeof getTrackThumbUrl === 'function' ? getTrackThumbUrl(track) : '') || track.thumbnail || track.cover || '';
       if (thumbUrl) {
         const img = document.createElement('img');
         img.alt = track.title || '';
         img.loading = 'lazy';
-        img.src = thumbUrl;
+        attachCoverCandidates(img, thumbCands.length ? thumbCands : [thumbUrl], 'hide');
+        img.dataset.coverBound = '1';
         img.addEventListener('error', () => {
-          img.remove();
-          coverEl.innerHTML = noteSvg;
+          if (!advanceCoverImg(img, thumbCands.length ? thumbCands : [thumbUrl])) {
+            img.remove();
+            coverEl.innerHTML = noteSvg;
+          }
         });
+        img.src = thumbUrl;
         coverEl.appendChild(img);
       } else {
         coverEl.innerHTML = noteSvg;
@@ -9772,12 +9835,21 @@ function bindCoverHoldZoom(wrapEl) {
     if (!u || typeof u !== 'string') return '';
     u = u.trim();
     if (u.startsWith('//')) return 'https:' + u;
-    if (/^http:\/\/(?!127\.0\.0\.1|localhost)/i.test(u)) return 'https://' + u.slice(7);
+    if (/^http:\/\/(?!127\.0\.0\.1[:/]|localhost[:/]|asset\.localhost[:/])/i.test(u)) return 'https://' + u.slice(7);
     return u;
   }
 
   function coverCandidates(track) {
     if (!track) return [];
+    // Shared chain lives in library.js: custom art -> local/embedded ->
+    // every thumbnail alias -> YouTube hq/mq -> local-thumbnail endpoint.
+    // Delegating means riff-<id>-mp3 / youtubeId / thumbnails-array tracks
+    // get fallbacks here too, not just bare 11-char ids.
+    if (typeof getTrackThumbCandidates === 'function') {
+      try {
+        return [...new Set(getTrackThumbCandidates(track).map((u) => normalizeCoverUrl(u) || u).filter(Boolean))];
+      } catch (_) {}
+    }
     const out = [];
     const add = (u) => {
       u = normalizeCoverUrl(u);
@@ -9806,6 +9878,17 @@ function bindCoverHoldZoom(wrapEl) {
 
   function appendCoverImage(wrap, cover) {
     const list = (Array.isArray(cover) ? cover : [cover]).filter(Boolean);
+    // A lone maxres/sddefault ytimg URL 404s for videos without an HD
+    // thumbnail; append the always-present qualities behind it.
+    for (const u of list.slice()) {
+      const m = String(u).match(/^(https?:\/\/i\.ytimg\.com\/vi\/)([A-Za-z0-9_-]{11})(\/(?:maxresdefault|sddefault)\.jpg)/i);
+      if (m) {
+        for (const q of ['hqdefault.jpg', 'mqdefault.jpg']) {
+          const fb = m[1] + m[2] + '/' + q;
+          if (!list.includes(fb)) list.push(fb);
+        }
+      }
+    }
     if (list.length === 0) {
       const card = wrap?.closest?.('.my-wave-track-card');
       if (card) {
@@ -10045,7 +10128,7 @@ function bindCoverHoldZoom(wrapEl) {
     row.innerHTML = '';
     filteredTracks.forEach((track, idx) => {
       const card = spCard({
-        cover: (typeof getTrackThumbUrl === 'function' ? getTrackThumbUrl(track) : '') || track.thumbnail || track.cover || '',
+        cover: coverCandidates(track),
         title: track.title || 'Untitled',
         sub: track.artist || track.uploader || 'Unknown artist',
         isExplicit: isTrackExplicit(track),
@@ -12965,17 +13048,28 @@ function bindCoverHoldZoom(wrapEl) {
         const coverWrap = document.createElement('div');
         coverWrap.className = 'hd-card-cover';
         const lastThumb = Array.isArray(pl.thumbnails) && pl.thumbnails.length > 0 ? pl.thumbnails[pl.thumbnails.length - 1] : '';
-        const coverSrc = upgradeCommImgUrl(pl.thumbnail || lastThumb || '', 544);
+        const commCands = [...new Set([
+          upgradeCommImgUrl(pl.thumbnail || '', 544),
+          upgradeCommImgUrl(lastThumb || '', 544),
+          upgradeCommImgUrl(pl.cover || '', 544),
+          upgradeCommImgUrl(pl.image || '', 544),
+          ...(Array.isArray(pl.thumbnails) ? pl.thumbnails.map((u) => upgradeCommImgUrl(typeof u === 'string' ? u : (u && u.url) || '', 544)) : []),
+        ].filter(Boolean))];
+        const coverSrc = commCands[0] || '';
         if (coverSrc) {
           const img = document.createElement('img');
           img.className = 'hd-card-img';
           img.alt = pl.title || '';
           img.loading = 'lazy';
-          img.src = coverSrc;
+          attachCoverCandidates(img, commCands, 'hide');
+          img.dataset.coverBound = '1';
           img.addEventListener('error', () => {
-            img.remove();
-            showCoverPlaceholder(coverWrap);
+            if (!advanceCoverImg(img, commCands)) {
+              img.remove();
+              showCoverPlaceholder(coverWrap);
+            }
           });
+          img.src = coverSrc;
           coverWrap.appendChild(img);
         } else {
           showCoverPlaceholder(coverWrap);
@@ -14688,14 +14782,15 @@ function bindCoverHoldZoom(wrapEl) {
       const items = filter === 'all' ? quickSearchState.tracks.slice(0, 6) : quickSearchState.tracks;
       items.forEach((tr, idx) => {
         renderedCount++;
-        const thumb = typeof getTrackThumbUrl === 'function' ? getTrackThumbUrl(tr) : (tr.thumbnail || tr.cover || '');
+        const thumbCands = typeof getTrackThumbCandidates === 'function' ? getTrackThumbCandidates(tr) : [];
+        const thumb = thumbCands[0] || (typeof getTrackThumbUrl === 'function' ? getTrackThumbUrl(tr) : (tr.thumbnail || tr.cover || ''));
         const explicit = typeof isTrackExplicit === 'function' && isTrackExplicit(tr);
         const durText = tr.duration && typeof formatDuration === 'function' ? formatDuration(tr.duration) : '';
         const row = document.createElement('div');
         row.className = 'qs-row qs-row-track';
         row.innerHTML = `
           <div class="qs-thumb">
-            ${thumb ? `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" onerror="this.remove()">` : '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M19.5 3.75v11.25a3.75 3.75 0 11-2.25-3.435V6.75h-9v10.5A3.75 3.75 0 116 13.815V3a.75.75 0 01.75-.75h12a.75.75 0 01.75.75z"/></svg>'}
+            ${thumb ? `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" data-cover-candidates="${escapeHtml(coverCandidatesAttr(thumbCands))}" data-cover-fail="remove">` : '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M19.5 3.75v11.25a3.75 3.75 0 11-2.25-3.435V6.75h-9v10.5A3.75 3.75 0 116 13.815V3a.75.75 0 01.75-.75h12a.75.75 0 01.75.75z"/></svg>'}
           </div>
           <div class="qs-info">
             <div class="qs-title"><span>${escapeHtml(tr.title || 'Untitled')}</span>${explicit ? '<span class="explicit-badge">E</span>' : ''}</div>
@@ -14725,11 +14820,13 @@ function bindCoverHoldZoom(wrapEl) {
       items.forEach((alb) => {
         renderedCount++;
         const sub = alb.year ? `${alb.artist || ''} · ${alb.year}` : (alb.artist || (typeof t === 'function' ? t('Album') : 'Album'));
+        const albCands = typeof getAlbumCoverCandidates === 'function' ? getAlbumCoverCandidates(alb) : [];
+        const albCover = albCands[0] || alb.cover || '';
         const row = document.createElement('div');
         row.className = 'qs-row qs-row-album';
         row.innerHTML = `
           <div class="qs-thumb">
-            ${alb.cover ? `<img src="${escapeHtml(alb.cover)}" alt="" loading="lazy" onerror="this.remove()">` : '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm0 13a3 3 0 110-6 3 3 0 010 6z"/></svg>'}
+            ${albCover ? `<img src="${escapeHtml(albCover)}" alt="" loading="lazy" data-cover-candidates="${escapeHtml(coverCandidatesAttr(albCands))}" data-cover-fail="remove">` : '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm0 13a3 3 0 110-6 3 3 0 010 6z"/></svg>'}
           </div>
           <div class="qs-info">
             <div class="qs-title"><span>${escapeHtml(alb.title || 'Album')}</span></div>
@@ -14752,11 +14849,13 @@ function bindCoverHoldZoom(wrapEl) {
       items.forEach((pl) => {
         renderedCount++;
         const sub = pl.author ? `By ${pl.author}` : (pl.trackCount ? `${pl.trackCount} songs` : 'Playlist');
+        const plCands = typeof getAlbumCoverCandidates === 'function' ? getAlbumCoverCandidates(pl) : [];
+        const plCover = plCands[0] || pl.cover || '';
         const row = document.createElement('div');
         row.className = 'qs-row qs-row-playlist';
         row.innerHTML = `
           <div class="qs-thumb">
-            ${pl.cover ? `<img src="${escapeHtml(pl.cover)}" alt="" loading="lazy" onerror="this.remove()">` : '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M19.5 3.75v11.25a3.75 3.75 0 11-2.25-3.435V6.75h-9v10.5A3.75 3.75 0 116 13.815V3a.75.75 0 01.75-.75h12a.75.75 0 01.75.75z"/></svg>'}
+            ${plCover ? `<img src="${escapeHtml(plCover)}" alt="" loading="lazy" data-cover-candidates="${escapeHtml(coverCandidatesAttr(plCands))}" data-cover-fail="remove">` : '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M19.5 3.75v11.25a3.75 3.75 0 11-2.25-3.435V6.75h-9v10.5A3.75 3.75 0 116 13.815V3a.75.75 0 01.75-.75h12a.75.75 0 01.75.75z"/></svg>'}
           </div>
           <div class="qs-info">
             <div class="qs-title"><span>${escapeHtml(pl.title || 'Playlist')}</span></div>

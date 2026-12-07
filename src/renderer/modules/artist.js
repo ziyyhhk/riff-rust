@@ -380,6 +380,177 @@
       .trim();
   }
 
+  // === artist-fallback-helpers-start ===
+  // Tolerant artist-page helpers. The artist page used to call unrouted
+  // sub-endpoints (/api/artist/tracks etc.), so every lookup came back
+  // {success:false} and the page showed "No official releases found" even
+  // for the artist of the currently playing track. These helpers parse
+  // whatever shape the routed /api/artist endpoint (or a future sub-endpoint)
+  // returns, match artist names forgivingly, and fall back to tracks the
+  // user already has locally. Kept between markers so tests can extract them.
+  function normalizeArtistMatchKey(name) {
+    let s = String(name || '').trim().toLowerCase();
+    s = s.replace(/\s*-\s*topic\s*$/, '');
+    const words = s.split(/\s+/).filter(Boolean);
+    const kept = [];
+    for (const w of words) {
+      if (/^(feat\.?|ft\.?|featuring|with|x|vs\.?)$/.test(w)) break;
+      if (w === 'vevo' || w === 'official' || w === 'records' || w === 'topic') continue;
+      kept.push(w);
+    }
+    return kept.join(' ')
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function artistNameTokenKeys(candidate) {
+    const raw = String(candidate || '');
+    if (!raw.trim()) return [];
+    return raw
+      .split(/,|&|\/|;|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b/i)
+      .map(part => normalizeArtistMatchKey(part))
+      .filter(Boolean);
+  }
+
+  function artistNameMatches(candidate, targetName) {
+    const target = normalizeArtistMatchKey(targetName);
+    if (!target) return false;
+    if (!candidate || !String(candidate).trim()) return false;
+    if (normalizeArtistMatchKey(candidate) === target) return true;
+    return artistNameTokenKeys(candidate).includes(target);
+  }
+
+  function collectLocalArtistTracks(targetName, sources) {
+    if (!targetName || !String(targetName).trim()) return [];
+    const src = sources || {};
+    const ordered = [];
+    const pushOne = (track) => { if (track) ordered.push(track); };
+    const pushList = (list) => { if (Array.isArray(list)) list.forEach(pushOne); };
+    pushOne(src.hintTrack);
+    pushOne(src.currentTrack);
+    pushList(src.queue);
+    pushList(src.queueHistory);
+    pushList(src.favorites);
+    pushList(src.history);
+    pushList(src.searchResults);
+    pushList(src.localTracks);
+    pushList(src.localFiles);
+    pushList(src.playlistsTracks);
+    if (Array.isArray(src.playlists)) {
+      src.playlists.forEach(pl => { if (pl && Array.isArray(pl.tracks)) pushList(pl.tracks); });
+    }
+    if (src.currentPlaylist && Array.isArray(src.currentPlaylist.tracks)) pushList(src.currentPlaylist.tracks);
+    const seen = new Set();
+    const out = [];
+    for (const track of ordered) {
+      if (!track || !track.title) continue;
+      if (!artistNameMatches(track.artist, targetName)) continue;
+      const titleKey = String(track.title).trim().toLowerCase().replace(/\s+/g, ' ');
+      const key = normalizeArtistMatchKey(track.artist) + '::' + titleKey;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(track);
+    }
+    return out;
+  }
+
+  function gatherLocalArtistTrackSources() {
+    const st = (typeof state !== 'undefined' && state) ? state : {};
+    return {
+      hintTrack: st._artistHintTrack || null,
+      currentTrack: st.currentTrack || null,
+      queue: st.queue || [],
+      queueHistory: st.queueHistory || [],
+      favorites: st.favorites || [],
+      history: st.history || [],
+      searchResults: st.searchResults || [],
+      localTracks: st.localTracks || [],
+      localFiles: st.localFiles || [],
+      playlists: st.playlists || [],
+      currentPlaylist: st.currentPlaylist || null,
+    };
+  }
+
+  function artistFieldString(value) {
+    if (typeof value === 'string') return value.trim();
+    if (value && typeof value === 'object' && typeof value.name === 'string') return value.name.trim();
+    return '';
+  }
+
+  function normalizeArtistReleasesPayload(payload, cleanName) {
+    const fallbackName = String(cleanName || '').trim();
+    const empty = { name: fallbackName, avatar: '', banner: '', banners: [], bio: '', fans: 0, tracks: [], albums: [], similarArtists: [] };
+    if (!payload || typeof payload !== 'object') return empty;
+    const root = (payload.artist && typeof payload.artist === 'object') ? payload.artist : payload;
+    const pickArray = (...keys) => {
+      for (const k of keys) {
+        if (Array.isArray(root[k])) return root[k];
+        if (Array.isArray(payload[k])) return payload[k];
+      }
+      return [];
+    };
+    const rawTracks = pickArray('tracks', 'results');
+    const rawAlbums = pickArray('albums', 'releases');
+    const rawSimilar = pickArray('similarArtists', 'similar', 'relatedArtists');
+    const avatar = artistFieldString(root.avatar) || artistFieldString(root.picture_big) || '';
+    const banners = (Array.isArray(root.banners) && root.banners.length > 0)
+      ? root.banners.filter(Boolean)
+      : [artistFieldString(root.banner) || avatar].filter(Boolean);
+    const tracks = [];
+    for (const item of rawTracks) {
+      if (!item || typeof item !== 'object') continue;
+      const title = String(item.title || item.name || '').trim();
+      if (!title) continue;
+      tracks.push({
+        ...item,
+        id: item.id != null ? String(item.id) : '',
+        title,
+        artist: artistFieldString(item.artist) || artistFieldString(item.artist_name) || fallbackName,
+        thumbnail: item.thumbnail || item.cover || item.cover_big || item.cover_medium || '',
+        cover: item.cover || item.thumbnail || item.cover_big || item.cover_medium || '',
+        duration: Number(item.duration) || (item.durationMs ? Math.round(Number(item.durationMs) / 1000) : 0),
+        platform: item.platform || 'youtube',
+        source: item.source || item.platform || 'youtube',
+      });
+    }
+    const albums = [];
+    for (const item of rawAlbums) {
+      if (!item || typeof item !== 'object') continue;
+      const title = String(item.title || item.name || '').trim();
+      if (!title) continue;
+      const releaseDate = String(item.year || item.release_date || item.releaseDate || '').trim();
+      albums.push({
+        ...item,
+        id: item.id != null ? String(item.id) : '',
+        title,
+        artist: artistFieldString(item.artist) || fallbackName,
+        cover: item.cover || item.thumbnail || item.cover_big || item.cover_medium || '',
+        year: releaseDate.slice(0, 4),
+        trackCount: item.trackCount != null ? Number(item.trackCount) : (item.nb_tracks != null ? Number(item.nb_tracks) : 0),
+        recordType: String(item.recordType || item.record_type || item.type || 'album').toLowerCase(),
+        source: item.source || 'deezer',
+      });
+    }
+    const similarArtists = rawSimilar
+      .map(a => (typeof a === 'string' ? { name: a } : a))
+      .filter(a => a && a.name);
+    return {
+      name: artistFieldString(root.name) || fallbackName,
+      avatar,
+      banner: artistFieldString(root.banner) || banners[0] || '',
+      banners,
+      bio: String(root.bio || ''),
+      fans: Number(root.fans || root.nb_fan || 0) || 0,
+      monthlyListeners: root.monthlyListeners || '',
+      isVerified: typeof root.isVerified === 'boolean' ? root.isVerified : undefined,
+      tracks,
+      albums,
+      similarArtists,
+    };
+  }
+  // === artist-fallback-helpers-end ===
+
 
   async function resolveAlbumTrack(album, t) {
     if (!album || !t) return null;
@@ -542,9 +713,12 @@
 
     html += saved.map((album, idx) => {
       const sub = [album.type || 'Album', album.artist || ''].filter(Boolean).join(' · ');
+      const albCands = (typeof window !== 'undefined' && typeof window.getAlbumCoverCandidates === 'function') ? window.getAlbumCoverCandidates(album) : (album.cover ? [album.cover] : []);
+      const albCover = albCands[0] || '';
+      const albCandsAttr = (typeof window !== 'undefined' && typeof window.coverCandidatesAttr === 'function') ? window.coverCandidatesAttr(albCands) : '';
       return `
         <div class="search-album-card" data-album-idx="${idx}" role="button" tabindex="0">
-          ${album.cover ? `<img class="search-album-cover" src="${escapeHtml(album.cover)}" alt="${escapeHtml(album.title || '')}" loading="lazy" onerror="this.style.display='none'" />` : '<div class="search-album-cover" style="display:flex;align-items:center;justify-content:center;background:var(--md-sys-color-surface-container-high);"><svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor" style="color:var(--md-sys-color-outline);"><path fill="currentColor" d="M13.75 2C13.75 1.58579 13.4142 1.25 13 1.25C12.5858 1.25 12.25 1.58579 12.25 2V14.5359C11.4003 13.7384 10.2572 13.25 9 13.25C6.37665 13.25 4.25 15.3766 4.25 18C4.25 20.6234 6.37665 22.75 9 22.75C11.6234 22.75 13.75 20.6234 13.75 18V6.243C14.9875 7.77225 16.8795 8.75 19 8.75C19.4142 8.75 19.75 8.41421 19.75 8C19.75 7.58579 19.4142 7.25 19 7.25C16.1005 7.25 13.75 4.8995 13.75 2Z"/></svg></div>'}
+          ${albCover ? `<img class="search-album-cover" src="${escapeHtml(albCover)}" alt="${escapeHtml(album.title || '')}" loading="lazy" data-cover-candidates="${escapeHtml(albCandsAttr)}" data-cover-fail="hide" />` : '<div class="search-album-cover" style="display:flex;align-items:center;justify-content:center;background:var(--md-sys-color-surface-container-high);"><svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor" style="color:var(--md-sys-color-outline);"><path fill="currentColor" d="M13.75 2C13.75 1.58579 13.4142 1.25 13 1.25C12.5858 1.25 12.25 1.58579 12.25 2V14.5359C11.4003 13.7384 10.2572 13.25 9 13.25C6.37665 13.25 4.25 15.3766 4.25 18C4.25 20.6234 6.37665 22.75 9 22.75C11.6234 22.75 13.75 20.6234 13.75 18V6.243C14.9875 7.77225 16.8795 8.75 19 8.75C19.4142 8.75 19.75 8.41421 19.75 8C19.75 7.58579 19.4142 7.25 19 7.25C16.1005 7.25 13.75 4.8995 13.75 2Z"/></svg></div>'}
           <div class="search-album-info">
             <span class="search-album-title" title="${escapeHtml(album.title || '')}">${escapeHtml(album.title || '')}</span>
             <span class="search-album-sub" title="${escapeHtml(sub)}">${escapeHtml(sub)}</span>
@@ -845,6 +1019,7 @@
         const strippedTitle = typeof stripBracketTranslation === 'function' ? stripBracketTranslation(t.title || '') : (t.title || '');
         const cleanTitleNoFeat = String(strippedTitle).replace(/\s*[\(\[]\s*(?:feat\.?|ft\.?|prod\.?|featuring)[^)]*[\)\]]/gi, '').trim();
         const cleanArtistMain = String(t.artist || albumArtistToUse || album.artist || '').split(/[,;&\/]|feat\.?|ft\.?/i)[0].trim();
+        const trackThumb = (typeof getTrackThumbUrl === 'function' ? getTrackThumbUrl(t) : '') || t.cover || t.thumbnail || resolvedAlbumCover || '';
         return {
           id: (t.url || t.platform === 'local') ? t.id : ('alb_' + album.id + '_' + idx),
           title: strippedTitle,
@@ -853,8 +1028,8 @@
           album: album.title || '',
           duration: t.duration || Math.round((t.durationMs || 0) / 1000),
           durationMs: t.durationMs || (t.duration ? t.duration * 1000 : 0),
-          cover: t.cover || t.thumbnail || resolvedAlbumCover || '',
-          thumbnail: t.thumbnail || t.cover || resolvedAlbumCover || '',
+          cover: trackThumb,
+          thumbnail: trackThumb,
           url: t.url || '',
           searchQuery: `${cleanArtistMain} ${cleanTitleNoFeat}`.trim(),
           platform: t.platform || 'ytmusic',
@@ -1516,9 +1691,12 @@ function renderClickableArtists(container, rawArtist, hintTrack = null) {
     }
     container.innerHTML = albums.map(alb => {
       const sub = alb.year ? `${escapeHtml(alb.artist || cleanName)} · ${escapeHtml(alb.year)}` : escapeHtml(alb.artist || cleanName);
+      const albCands = (typeof window !== 'undefined' && typeof window.getAlbumCoverCandidates === 'function') ? window.getAlbumCoverCandidates(alb) : (alb.cover ? [alb.cover] : []);
+      const albCover = albCands[0] || '';
+      const albCandsAttr = (typeof window !== 'undefined' && typeof window.coverCandidatesAttr === 'function') ? window.coverCandidatesAttr(albCands) : '';
       return `
         <div class="search-album-card" role="button" tabindex="0" title="${escapeHtml(alb.title || '')}">
-          <div class="search-album-cover-box">${alb.cover ? `<img class="search-album-cover" src="${escapeHtml(alb.cover)}" alt="${escapeHtml(alb.title || '')}" loading="lazy" onerror="this.style.display='none'" />` : '<div class="search-album-cover" style="display:flex;align-items:center;justify-content:center;background:var(--md-sys-color-surface-container-high);"><svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor" style="color:var(--md-sys-color-outline);"><path fill="currentColor" d="M13.75 2C13.75 1.58579 13.4142 1.25 13 1.25C12.5858 1.25 12.25 1.58579 12.25 2V14.5359C11.4003 13.7384 10.2572 13.25 9 13.25C6.37665 13.25 4.25 15.3766 4.25 18C4.25 20.6234 6.37665 22.75 9 22.75C11.6234 22.75 13.75 20.6234 13.75 18V6.243C14.9875 7.77225 16.8795 8.75 19 8.75C19.4142 8.75 19.75 8.41421 19.75 8C19.75 7.58579 19.4142 7.25 19 7.25C16.1005 7.25 13.75 4.8995 13.75 2Z"/></svg></div>'}</div>
+          <div class="search-album-cover-box">${albCover ? `<img class="search-album-cover" src="${escapeHtml(albCover)}" alt="${escapeHtml(alb.title || '')}" loading="lazy" data-cover-candidates="${escapeHtml(albCandsAttr)}" data-cover-fail="hide" />` : '<div class="search-album-cover" style="display:flex;align-items:center;justify-content:center;background:var(--md-sys-color-surface-container-high);"><svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor" style="color:var(--md-sys-color-outline);"><path fill="currentColor" d="M13.75 2C13.75 1.58579 13.4142 1.25 13 1.25C12.5858 1.25 12.25 1.58579 12.25 2V14.5359C11.4003 13.7384 10.2572 13.25 9 13.25C6.37665 13.25 4.25 15.3766 4.25 18C4.25 20.6234 6.37665 22.75 9 22.75C11.6234 22.75 13.75 20.6234 13.75 18V6.243C14.9875 7.77225 16.8795 8.75 19 8.75C19.4142 8.75 19.75 8.41421 19.75 8C19.75 7.58579 19.4142 7.25 19 7.25C16.1005 7.25 13.75 4.8995 13.75 2Z"/></svg></div>'}</div>
           <div class="search-album-info">
             <span class="search-album-title" title="${escapeHtml(alb.title || '')}">${escapeHtml(alb.title || '')}</span>
             <span class="search-album-sub" title="${sub}">${sub}</span>
@@ -1572,8 +1750,7 @@ function renderClickableArtists(container, rawArtist, hintTrack = null) {
     if (type === 'albums') {
       if (catTitle) catTitle.textContent = lang === 'ru' ? 'Альбомы' : (t('Albums') || 'Albums');
       const validAlbums = (Array.isArray(data.albums) ? data.albums : [])
-        .filter(a => a && a.title && a.artist && a.artist.toLowerCase().trim() === cleanName.toLowerCase().trim())
-        .filter(a => (a.trackCount === undefined || a.trackCount === 0 || a.trackCount > 1) && a.recordType !== 'single');
+        .filter(a => a && a.title && (!a.artist || artistNameMatches(a.artist, cleanName)));
       const albSuffix = lang === 'ru' ? 'альбомов' : 'albums';
       if (catSub) catSub.textContent = `${validAlbums.length} ${albSuffix} · ${cleanName}`;
       if (catTracksList) catTracksList.classList.add('hidden');
@@ -2022,10 +2199,11 @@ function renderClickableArtists(container, rawArtist, hintTrack = null) {
       }
       return alb;
     });
-    const cleanLower = cleanName.toLowerCase().trim();
+    // Keep every release the API returns (albums, singles, EPs): Honeypie is
+    // a single, and dropping singles/trackCount<=1 left such artists with no
+    // releases at all. Artist match is case/feat-tolerant.
     const validAlbums = list
-      .filter(a => a && a.title && (!a.artist || a.artist.toLowerCase().trim() === cleanLower || a.artist.toLowerCase().includes(cleanLower)))
-      .filter(a => (a.trackCount === undefined || a.trackCount === 0 || a.trackCount > 1) && a.recordType !== 'single');
+      .filter(a => a && a.title && (!a.artist || artistNameMatches(a.artist, cleanName)));
 
     const secAlbums = document.getElementById('artist-section-albums');
     const albumsShelf = document.getElementById('artist-albums-shelf');
@@ -2053,6 +2231,17 @@ function renderClickableArtists(container, rawArtist, hintTrack = null) {
       }
       return tr;
     });
+    if (allTracks.length === 0) {
+      const localFallback = collectLocalArtistTracks(cleanName, gatherLocalArtistTrackSources());
+      if (localFallback.length > 0) {
+        allTracks.push(...localFallback);
+        // Keep currentArtistData.tracks in sync so createTrackRow's artist
+        // click handler (which reads it) resolves/downloads the right list.
+        if (state.currentArtistData && (!Array.isArray(state.currentArtistData.tracks) || state.currentArtistData.tracks.length === 0)) {
+          state.currentArtistData.tracks = allTracks;
+        }
+      }
+    }
     state.artistTracks = allTracks;
 
     ensureArtistSearchSortToolbar();
@@ -2263,11 +2452,11 @@ function renderClickableArtists(container, rawArtist, hintTrack = null) {
     const albumsShelf = document.getElementById('artist-albums-shelf');
     const allTracksList = document.getElementById('artist-all-tracks-list');
 
-    const normTargetArtist = cleanName.toLowerCase();
-    const findArtistHintTrack = (list) => (Array.isArray(list) ? list : []).find(tr => tr && tr.title && tr.artist && tr.artist.toLowerCase().includes(normTargetArtist));
+    state._artistHintTrack = hintTrack || null;
+    const findArtistHintTrack = (list) => (Array.isArray(list) ? list : []).find(tr => tr && tr.title && tr.artist && artistNameMatches(tr.artist, cleanName));
     let resolvedHint = (hintTrack && hintTrack.title) || '';
     if (!resolvedHint) {
-      const matched = (state.currentTrack && state.currentTrack.artist && state.currentTrack.artist.toLowerCase().includes(normTargetArtist) ? state.currentTrack : null)
+      const matched = (state.currentTrack && state.currentTrack.artist && artistNameMatches(state.currentTrack.artist, cleanName) ? state.currentTrack : null)
         || findArtistHintTrack(state.searchResults)
         || findArtistHintTrack(state.history)
         || findArtistHintTrack(state.favorites);
@@ -2337,7 +2526,7 @@ function renderClickableArtists(container, rawArtist, hintTrack = null) {
       : { name: cleanName, avatar: '', banner: '', banners: [], bio: '', fans: 0, tracks: [], albums: [], similarArtists: [] };
     state.currentArtistData = merged;
 
-    let canonicalTracksSettled = false;
+    let hasExternalData = false;
     let fastAlbumsRendered = hasRenderedFromCache && Array.isArray(merged.albums) && merged.albums.length > 0;
 
     const fetchJsonWithTimeout = (url, timeoutMs) => {
@@ -2353,38 +2542,14 @@ function renderClickableArtists(container, rawArtist, hintTrack = null) {
         });
     };
 
-    const pMeta = fetchJsonWithTimeout(`${baseUrl}/api/artist/meta?name=${qName}`, 6500).then((data) => {
-      if (state.artistLoadToken !== myArtistToken || !data || !data.success || !data.meta) return null;
-      const m = data.meta;
-      if (!canonicalTracksSettled) {
-        if (m.name && !merged.name) merged.name = m.name;
-        if (m.avatar && !merged.avatar) merged.avatar = m.avatar;
-        if (m.banner && !merged.banner) merged.banner = m.banner;
-        if (Array.isArray(m.banners) && m.banners.length > 0 && (!Array.isArray(merged.banners) || merged.banners.length === 0)) {
-          merged.banners = m.banners;
-        }
-        if (m.bio && !merged.bio) merged.bio = m.bio;
-        if (m.fans && !merged.fans) {
-          merged.fans = m.fans;
-          merged.nb_fan = m.fans;
-        }
-        state.currentArtistData = merged;
-        applyArtistHeroMeta(merged, cleanName, myArtistToken);
-      }
-      return m;
-    });
+    // NOTE: the old code fetched /api/artist/meta, /api/artist/albums and
+    // /api/artist/tracks here. None of those routes exist in server.rs, so
+    // the fallback handler answered {success:false} for all of them and the
+    // page always landed on "No official releases found". The only routed
+    // artist endpoint is /api/artist (see fetchArtistCardForSearch), which
+    // returns meta + tracks + albums together; pTracks below calls it.
 
-    const pAlbums = fetchJsonWithTimeout(`${baseUrl}/api/artist/albums?name=${qName}`, 7500).then((data) => {
-      if (state.artistLoadToken !== myArtistToken || !data || !data.success) return null;
-      const fastList = Array.isArray(data.albums) ? data.albums : [];
-      if (!canonicalTracksSettled && fastList.length > 0) {
-        merged.albums = fastList;
-        state.currentArtistData = merged;
-        const rendered = applyArtistAlbumsSection(fastList, cleanName, myArtistToken);
-        if (rendered.length > 0) fastAlbumsRendered = true;
-      }
-      return fastList;
-    });
+    // (albums/meta come from the canonical /api/artist response in pTracks)
 
     const pSimilar = fetchJsonWithTimeout(`${baseUrl}/api/artist/similar?name=${qName}`, 7500).then((data) => {
       if (state.artistLoadToken !== myArtistToken || !data || !data.success) return null;
@@ -2395,53 +2560,65 @@ function renderClickableArtists(container, rawArtist, hintTrack = null) {
       return simList;
     });
 
-    const pTracks = fetchJsonWithTimeout(`${baseUrl}/api/artist/tracks?name=${qName}&hintTrack=${qHint}`, 12000).then((data) => {
-      if (state.artistLoadToken !== myArtistToken || !data || !data.success || !data.artist) return null;
-      canonicalTracksSettled = true;
-      const full = data.artist;
-      merged.name = full.name || merged.name || cleanName;
-      merged.avatar = full.avatar || merged.avatar || '';
-      merged.banner = full.banner || merged.banner || '';
-      if (Array.isArray(full.banners) && full.banners.length > 0) {
-        merged.banners = full.banners;
+    const pTracks = fetchJsonWithTimeout(`${baseUrl}/api/artist?name=${qName}&hintTrack=${qHint}`, 15000).then((data) => {
+      if (state.artistLoadToken !== myArtistToken || !data || !data.success) return null;
+      const parsed = normalizeArtistReleasesPayload(data, cleanName);
+      if (!parsed.tracks.length && !parsed.albums.length && !parsed.avatar && !parsed.bio) return null;
+      hasExternalData = true;
+      merged.name = parsed.name || merged.name || cleanName;
+      merged.avatar = parsed.avatar || merged.avatar || '';
+      merged.banner = parsed.banner || merged.banner || '';
+      if (parsed.banners.length > 0) {
+        merged.banners = parsed.banners;
       }
-      if (full.bio) merged.bio = full.bio;
-      if (full.fans || full.nb_fan) {
-        merged.fans = full.fans || full.nb_fan;
-        merged.nb_fan = merged.fans;
+      if (parsed.bio) merged.bio = parsed.bio;
+      if (parsed.fans) {
+        merged.fans = parsed.fans;
+        merged.nb_fan = parsed.fans;
       }
-      if (full.monthlyListeners) merged.monthlyListeners = full.monthlyListeners;
-      if (typeof full.isVerified === 'boolean') merged.isVerified = full.isVerified;
-      merged.tracks = Array.isArray(full.tracks) ? full.tracks : (Array.isArray(data.tracks) ? data.tracks : []);
-      if (Array.isArray(full.albums) && full.albums.length > 0) {
-        merged.albums = full.albums;
-      }
+      if (parsed.monthlyListeners) merged.monthlyListeners = parsed.monthlyListeners;
+      if (typeof parsed.isVerified === 'boolean') merged.isVerified = parsed.isVerified;
+      if (parsed.tracks.length > 0) merged.tracks = parsed.tracks;
+      if (parsed.albums.length > 0) merged.albums = parsed.albums;
+      if (parsed.similarArtists.length > 0) merged.similarArtists = parsed.similarArtists;
       state.currentArtistData = merged;
 
       applyArtistHeroMeta(merged, cleanName, myArtistToken);
       const validAlbums = applyArtistAlbumsSection(merged.albums, cleanName, myArtistToken);
+      if (validAlbums.length > 0) fastAlbumsRendered = true;
       applyArtistTracksSection(merged.tracks, validAlbums.length, cleanName, myArtistToken);
 
       if (currentArtistCatType) {
         openArtistCategory(currentArtistCatType, merged);
       }
-      return full;
+      return parsed;
     });
 
-    const settled = await Promise.allSettled([pMeta, pAlbums, pSimilar, pTracks]);
+    const settled = await Promise.allSettled([pSimilar, pTracks]);
     if (state.artistLoadToken !== myArtistToken) return;
 
     if (hero) hero.classList.remove('is-loading');
 
-    const tracksOk = settled[3].status === 'fulfilled' && Boolean(settled[3].value);
-    const albumsOk = settled[1].status === 'fulfilled' && Array.isArray(settled[1].value) && settled[1].value.length > 0;
-    const similarOk = settled[2].status === 'fulfilled' && Array.isArray(settled[2].value) && settled[2].value.length > 0;
+    const tracksOk = settled[1].status === 'fulfilled' && Boolean(settled[1].value);
+    const albumsOk = settled[1].status === 'fulfilled' && Boolean(settled[1].value) && Array.isArray(settled[1].value.albums) && settled[1].value.albums.length > 0;
+    const similarOk = settled[0].status === 'fulfilled' && Array.isArray(settled[0].value) && settled[0].value.length > 0;
 
     if (!similarOk && (!Array.isArray(merged.similarArtists) || merged.similarArtists.length === 0)) {
       applyArtistSimilarSection([], myArtistToken);
     }
 
     if (!tracksOk && !albumsOk && !fastAlbumsRendered && !hasRenderedFromCache) {
+      // External lookup failed — degrade to tracks already known locally
+      // (hint/current/queue/history/favorites/search/local/playlists)
+      // instead of reporting "No official releases found" for an artist
+      // whose song may literally be playing right now.
+      const localFallback = collectLocalArtistTracks(cleanName, gatherLocalArtistTrackSources());
+      if (localFallback.length > 0) {
+        merged.tracks = localFallback;
+        state.currentArtistData = merged;
+        applyArtistTracksSection(localFallback, 0, cleanName, myArtistToken);
+        return;
+      }
       if (el.artistHeroImg && !merged.banner && !merged.avatar) {
         el.artistHeroImg.onload = null;
         el.artistHeroImg.onerror = null;
@@ -2468,7 +2645,9 @@ function renderClickableArtists(container, rawArtist, hintTrack = null) {
       applyArtistTracksSection(merged.tracks || [], (merged.albums || []).length, cleanName, myArtistToken);
     }
 
-    if (window.HomeCache && (merged.tracks?.length || merged.albums?.length || merged.banners?.length)) {
+    // Only cache externally fetched data; a local-only fallback (e.g. just
+    // the currently playing track) must not poison the 6h artist cache.
+    if (hasExternalData && window.HomeCache && (merged.tracks?.length || merged.albums?.length || merged.banners?.length)) {
       window.HomeCache.set(artistCacheKey, merged);
     }
   }

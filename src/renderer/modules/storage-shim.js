@@ -12,6 +12,11 @@
   let pendingOps = [];
   let flushScheduled = false;
   let activeFlushPromise = Promise.resolve();
+  // Write-through mirror to storage.json (see flushMirror below). Ready only
+  // after a successful init seeded `mem` from IndexedDB + the boot snapshot.
+  let mirrorTimer = null;
+  let mirrorDirty = false;
+  let storageMirrorReady = false;
 
   function isEmptyDefault(val) {
     if (val === undefined || val === null) return true;
@@ -104,6 +109,7 @@
     } else {
       pendingOps.push(op);
     }
+    scheduleMirror();
     if (!flushScheduled) {
       flushScheduled = true;
       queueMicrotask(drainQueue);
@@ -145,6 +151,56 @@
       return drainQueue().then(() => (pendingOps.length > 0 ? flushIdbStorage() : undefined));
     }
     return activeFlushPromise;
+  }
+
+  // ------------------------------------------------------------------------
+  // Write-through mirror to storage.json.
+  //
+  // Root cause of "playlists disappear after reboot": this shim used to be
+  // the ONLY store (IndexedDB), while setting __riffStorageDaemonAttached
+  // so the storage.json-backed daemon in state.js never ran. storage.json
+  // froze at its pre-port contents, so any boot that lost IndexedDB data
+  // (open failure, WebView profile reset) resurrected stale playlists and
+  // dropped everything added since. Mirroring every mutation to
+  // storage.json (debounced, same pattern state.js used pre-port) keeps a
+  // single durable copy on disk regardless of which store survives.
+  // ------------------------------------------------------------------------
+  function buildStorageMapObject() {
+    const out = {};
+    for (const [k, v] of mem.entries()) {
+      if (k === MIGRATION_KEY || k === 'undefined' || k === 'null') continue;
+      out[k] = v;
+    }
+    return out;
+  }
+
+  function flushMirror() {
+    if (mirrorTimer) {
+      clearTimeout(mirrorTimer);
+      mirrorTimer = null;
+    }
+    if (!storageMirrorReady || !mirrorDirty) return;
+    if (!window.electronAPI || typeof window.electronAPI.storageSaveBatch !== 'function') return;
+    mirrorDirty = false;
+    try {
+      const p = window.electronAPI.storageSaveBatch(buildStorageMapObject());
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (_) {}
+  }
+
+  function scheduleMirror() {
+    if (!storageMirrorReady) return;
+    mirrorDirty = true;
+    if (mirrorTimer) return;
+    mirrorTimer = setTimeout(() => {
+      mirrorTimer = null;
+      flushMirror();
+    }, 200);
+  }
+
+  function flushAllStorage() {
+    flushMirror();
+    return flushIdbStorage();
   }
 
   function installLocalStorageProxy() {
@@ -287,8 +343,13 @@
 
           for (const [k, idbVal] of mem.entries()) {
             if (!k || k === MIGRATION_KEY || k === 'undefined' || k === 'null') continue;
-            const existingVal = merged.get(k);
-            if (existingVal === undefined || (isEmptyDefault(existingVal) && !isEmptyDefault(idbVal))) {
+            // A populated IndexedDB value is NEWER than the storage.json /
+            // native values merged above (IndexedDB was the live store).
+            // Letting stale disk data win here is what made post-port
+            // playlist additions vanish on re-migration boots.
+            if (!isEmptyDefault(idbVal)) {
+              merged.set(k, idbVal);
+            } else if (!merged.has(k)) {
               merged.set(k, idbVal);
             }
           }
@@ -299,25 +360,66 @@
           for (const [k, v] of merged.entries()) {
             mem.set(k, v);
           }
+        } else {
+          // Normal boot (IndexedDB already migrated): IndexedDB is the live
+          // store and wins populated-vs-populated, but fill keys that are
+          // missing/empty here from the storage.json boot snapshot. That
+          // heals sessions that ran on the disk daemon after an IndexedDB
+          // failure and were killed before its debounced write landed.
+          let legacyJson = null;
+          try {
+            if (window.electronAPI && typeof window.electronAPI.readLegacyStorageJson === 'function') {
+              legacyJson = await window.electronAPI.readLegacyStorageJson();
+            }
+          } catch (_) {
+            legacyJson = null;
+          }
+          if (legacyJson && typeof legacyJson === 'object' && !Array.isArray(legacyJson)) {
+            const healed = new Map();
+            for (const [k, rawVal] of Object.entries(legacyJson)) {
+              if (!k || k === 'undefined' || k === 'null' || k === MIGRATION_KEY) continue;
+              if (rawVal === undefined || rawVal === null) continue;
+              const cur = mem.get(k);
+              if (cur !== undefined && !isEmptyDefault(cur)) continue;
+              const strVal = typeof rawVal === 'string' ? rawVal : JSON.stringify(rawVal);
+              if (isEmptyDefault(strVal)) continue;
+              healed.set(k, strVal);
+            }
+            if (healed.size > 0) {
+              await writeBatchToDb(db, healed);
+              for (const [k, v] of healed.entries()) mem.set(k, v);
+            }
+          }
         }
 
+        storageMirrorReady = true;
         installLocalStorageProxy();
         window.__riffIdbShimActive = true;
         window.__riffStorageDaemonAttached = true;
-        window.__riffFlushIdbStorage = flushIdbStorage;
-        window.flushAsync = () => { flushIdbStorage(); };
-        window.flushSync = () => { flushIdbStorage(); };
+        window.__riffFlushIdbStorage = flushAllStorage;
+        window.flushAsync = () => { scheduleMirror(); flushIdbStorage(); };
+        window.flushSync = () => { flushAllStorage(); };
+        // Heal storage.json from the just-loaded store right away so the
+        // disk copy can never lag a whole session behind IndexedDB again.
+        scheduleMirror();
 
-        window.addEventListener('pagehide', () => { flushIdbStorage(); });
+        window.addEventListener('pagehide', () => { flushAllStorage(); });
         document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'hidden') flushIdbStorage();
+          if (document.visibilityState === 'hidden') flushAllStorage();
         });
 
         return true;
       } catch (_) {
         db = null;
+        storageMirrorReady = false;
         window.__riffIdbShimActive = false;
-        window.__riffStorageDaemonAttached = true;
+        // Do NOT mark the storage daemon attached here: no proxy was
+        // installed, so state.js's storage.json-backed daemon
+        // (attachRiffStorageDaemon) must be free to attach. Setting this
+        // flag stranded the session on stale native localStorage (state.js
+        // checks both flags) and lost every IndexedDB-era playlist
+        // addition when IndexedDB later came back.
+        window.__riffStorageDaemonAttached = false;
         return false;
       }
     })();

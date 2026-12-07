@@ -204,6 +204,22 @@ async fn album_tracks(State(state): State<Shared>, Query(q): Query<HashMap<Strin
     };
     let body: Value = resp.json().await.unwrap_or(Value::Null);
     let data = body.get("data").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    // The tracks subresource carries no album artwork: the cover lives on
+    // the album object itself. Fetch it once so every track gets real art
+    // (and the real album name) instead of an empty thumbnail.
+    let mut album_cover = String::new();
+    let mut album_name = String::new();
+    if let Ok(info_resp) = state.http().get(&format!("https://api.deezer.com/album/{dz_id}")).send().await {
+        if let Ok(info) = info_resp.json::<Value>().await {
+            album_name = info.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            for key in ["cover_big", "cover_xl", "cover_medium", "cover_small", "cover"] {
+                if let Some(c) = info.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                    album_cover = c.to_string();
+                    break;
+                }
+            }
+        }
+    }
     let mut out = Vec::new();
     for (idx, t) in data.iter().enumerate() {
         let tid = t.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -217,9 +233,10 @@ async fn album_tracks(State(state): State<Shared>, Query(q): Query<HashMap<Strin
             "id": format!("dz-{tid}"),
             "title": title,
             "artist": artist,
-            "album": title,
+            "album": if album_name.is_empty() { title.clone() } else { album_name.clone() },
             "duration": duration,
-            "thumbnail": "",
+            "thumbnail": album_cover.clone(),
+            "cover": album_cover.clone(),
             "platform": "deezer",
             "source": "deezer",
             "isExplicit": false,
@@ -3081,36 +3098,44 @@ const GOOGLE_TRANSLATE_HOSTS: [&str; 7] = [
     "translate.google.co.in",
 ];
 
+/// How many Google mirrors one batch request tries before giving up, and the
+/// per-attempt deadline. A 429 answers instantly, so extra mirrors only help
+/// when a host is actually down — and a hung host costs a full timeout per
+/// attempt. Two attempts at 3 s bound the worst case at ~6 s instead of
+/// 7 hosts × the shared client's 8 s timeout.
+const GOOGLE_BATCH_HOST_ATTEMPTS: usize = 2;
+const GOOGLE_ATTEMPT_TIMEOUT_SECS: u64 = 3;
+
 async fn google_translate_request(state: &Shared, target: &str, joined: &str) -> Option<Value> {
     let client = http_client(state);
-    for host in GOOGLE_TRANSLATE_HOSTS {
+    for host in GOOGLE_TRANSLATE_HOSTS.iter().take(GOOGLE_BATCH_HOST_ATTEMPTS) {
         let url = format!(
             "https://{host}/translate_a/single?client=gtx&sl=en&tl={}&dt=t&q={}",
             util::percent_encode(target),
             util::percent_encode(joined)
         );
-        match client.get(&url).send().await {
-            Ok(resp) => {
-                if !resp.status().is_success() {
-                    util::log_line("WARN", &format!("i18n: {host} returned status {}; trying next mirror", resp.status().as_u16()));
-                    continue;
-                }
-                match resp.json::<Value>().await {
-                    Ok(json) => {
-                        if json.get(0).is_some() {
-                            return Some(json);
-                        }
+        let attempt = async {
+            match client.get(&url).send().await {
+                Ok(resp) if resp.status().is_success() => resp.json::<Value>().await.ok().filter(|json| {
+                    if json.get(0).is_none() {
                         util::log_line("WARN", &format!("i18n: {host} returned an unparsable body; trying next mirror"));
                     }
-                    Err(_) => {
-                        util::log_line("WARN", &format!("i18n: {host} body parse failed; trying next mirror"));
-                    }
+                    json.get(0).is_some()
+                }),
+                Ok(resp) => {
+                    util::log_line("WARN", &format!("i18n: {host} returned status {}; trying next mirror", resp.status().as_u16()));
+                    None
+                }
+                Err(_) => {
+                    util::log_line("WARN", &format!("i18n: {host} request failed; trying next mirror"));
+                    None
                 }
             }
-            Err(e) => {
-                util::log_line("WARN", &format!("i18n: {host} request failed: {e}; trying next mirror"));
-            }
+        };
+        if let Ok(Some(json)) = tokio::time::timeout(Duration::from_secs(GOOGLE_ATTEMPT_TIMEOUT_SECS), attempt).await {
+            return Some(json);
         }
+        util::log_line("WARN", &format!("i18n: {host} request failed or timed out; trying next mirror"));
     }
     None
 }
@@ -3181,16 +3206,49 @@ async fn clients5_translate_chunk(
 }
 
 async fn clients5_translate_batch(
-    client: reqwest::Client,
+    state: &Shared,
     target: &str,
     texts: &[String],
 ) -> Option<Vec<String>> {
-    let mut out = Vec::with_capacity(texts.len());
-    for chunk in texts.chunks(24) {
-        let translated = clients5_translate_chunk(client.clone(), target, chunk).await?;
-        out.extend(translated);
+    // Chunks run concurrently (bounded) instead of one after another: a song
+    // is 3 chunks, a full UI sweep ~13 — sequential chunks multiplied the
+    // latency by the chunk count. A failed chunk no longer discards the
+    // chunks that succeeded: only that chunk falls back to the gtx batch,
+    // and only a total failure returns None.
+    let target_owned = target.to_string();
+    let client = http_client(state);
+    let futures: Vec<_> = texts
+        .chunks(24)
+        .map(|chunk| {
+            let chunk = chunk.to_vec();
+            let client = client.clone();
+            let target = target_owned.clone();
+            async move { clients5_translate_chunk(client, &target, &chunk).await }
+        })
+        .collect();
+    let results: Vec<Option<Vec<String>>> = futures_util::stream::iter(futures)
+        .buffered(4)
+        .collect()
+        .await;
+    let mut out: Vec<String> = texts.to_vec();
+    let mut any_success = false;
+    for (chunk_idx, result) in results.into_iter().enumerate() {
+        let start = chunk_idx * 24;
+        match result {
+            Some(translated) => {
+                any_success = true;
+                out[start..start + translated.len()].copy_from_slice(&translated);
+            }
+            None => {
+                let end = usize::min(start + 24, texts.len());
+                if let Some(gtx) = google_translate_batch(state, target, &texts[start..end]).await {
+                    any_success = true;
+                    out[start..start + gtx.len()].copy_from_slice(&gtx);
+                }
+            }
+        }
     }
-    Some(out)
+    if any_success { Some(out) } else { None }
 }
 
 /// Google's gtx endpoint accepts a `\n`-joined batch and answers with one
@@ -3206,8 +3264,9 @@ async fn google_translate_batch(
     let json = google_translate_request(state, target, &joined).await?;
     let segs = json.get(0)?.as_array()?;
     if segs.len() != texts.len() {
-        // Misaligned: ask line by line instead.
-        let mut out = Vec::with_capacity(texts.len());
+        // Misaligned: ask line by line instead, with a bounded fan-out and
+        // per-attempt timeouts. A line that still fails keeps its original
+        // text instead of failing (and discarding) the whole batch.
         let target = target.to_string();
         let client = http_client(state);
         let tasks: Vec<_> = texts
@@ -3217,11 +3276,11 @@ async fn google_translate_batch(
                 let client = client.clone();
                 let target = target.clone();
                 async move {
-                    // Each line rotates through the mirrors too.
-                    for host in GOOGLE_TRANSLATE_HOSTS {
-                        match google_translate_one(client.clone(), host, target.clone(), text.clone()).await {
-                            Some(translated) => return Some(translated),
-                            None => continue,
+                    // Each line rotates through the first few mirrors too.
+                    for host in GOOGLE_TRANSLATE_HOSTS.iter().take(GOOGLE_BATCH_HOST_ATTEMPTS) {
+                        let attempt = google_translate_one(client.clone(), host, target.clone(), text.clone());
+                        if let Ok(Some(translated)) = tokio::time::timeout(Duration::from_secs(GOOGLE_ATTEMPT_TIMEOUT_SECS), attempt).await {
+                            return Some(translated);
                         }
                     }
                     // Last resort per line: MyMemory.
@@ -3229,13 +3288,16 @@ async fn google_translate_batch(
                 }
             })
             .collect();
-        for translated in futures_util::stream::iter(tasks)
-            .buffered(16)
-            .collect::<Vec<_>>()
-            .await
-        {
-            out.push(translated?);
-        }
+        let fanout = futures_util::stream::iter(tasks).buffered(8).collect::<Vec<_>>();
+        let results = match tokio::time::timeout(Duration::from_secs(20), fanout).await {
+            Ok(results) => results,
+            Err(_) => return None,
+        };
+        let out: Vec<String> = texts
+            .iter()
+            .zip(results.iter())
+            .map(|(original, translated)| translated.clone().unwrap_or_else(|| original.clone()))
+            .collect();
         return Some(out);
     }
     Some(
@@ -3243,6 +3305,48 @@ async fn google_translate_batch(
             .map(|seg| seg.get(0).and_then(|v| v.as_str()).unwrap_or("").trim_end_matches('\n').to_string())
             .collect(),
     )
+}
+
+/// In-memory translation cache shared by every i18n-batch caller (lyrics and
+/// UI strings), keyed by target language + source text. Bounded like the
+/// other static caches in this file: stale entries drop first, then oldest.
+static I18N_CACHE: OnceLock<StdMutex<HashMap<String, (Instant, String)>>> = OnceLock::new();
+
+const I18N_CACHE_CAP: usize = 4096;
+const I18N_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
+
+fn i18n_cache_key(target: &str, text: &str) -> String {
+    format!("{target}\u{1f}{text}")
+}
+
+fn i18n_cache_get(key: &str) -> Option<String> {
+    let cache = I18N_CACHE.get_or_init(|| StdMutex::new(HashMap::new()));
+    let mut guard = cache.lock().ok()?;
+    match guard.get(key) {
+        Some((at, value)) if at.elapsed() < Duration::from_secs(I18N_CACHE_TTL_SECS) => Some(value.clone()),
+        Some(_) => {
+            guard.remove(key);
+            None
+        }
+        None => None,
+    }
+}
+
+fn i18n_cache_put(key: String, value: String) {
+    let cache = I18N_CACHE.get_or_init(|| StdMutex::new(HashMap::new()));
+    let mut guard = match cache.lock() {
+        Ok(guard) => guard,
+        Err(_) => return,
+    };
+    if guard.len() >= I18N_CACHE_CAP {
+        guard.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(I18N_CACHE_TTL_SECS));
+        if guard.len() >= I18N_CACHE_CAP {
+            if let Some(oldest_key) = guard.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) {
+                guard.remove(&oldest_key);
+            }
+        }
+    }
+    guard.insert(key, (Instant::now(), value));
 }
 
 async fn i18n_batch(State(state): State<Shared>, Json(body): Json<Value>) -> Response {
@@ -3271,79 +3375,127 @@ async fn i18n_batch(State(state): State<Shared>, Json(body): Json<Value>) -> Res
         .trim()
         .to_string();
 
-    // 1) DeepL, when the user supplied a key. Free keys (…:fx) hit the free tier.
-    if !api_key.is_empty() {
-        let url = if api_key.ends_with(":fx") {
-            "https://api-free.deepl.com/v2/translate"
-        } else {
-            "https://api.deepl.com/v2/translate"
-        };
-        let mut params: Vec<(String, String)> = texts.iter().map(|t| ("text".to_string(), t.clone())).collect();
-        params.push(("target_lang".to_string(), deepl_code(&target)));
-        params.push(("source_lang".to_string(), "EN".to_string()));
-        let client = http_client(&state);
-        match client
-            .post(url)
-            .header("Authorization", format!("DeepL-Auth-Key {api_key}"))
-            .form(&params)
-            .send()
-            .await
-        {
-            Ok(resp) => match resp.json::<Value>().await {
-                Ok(json) => {
-                    if let Some(arr) = json.get("translations").and_then(|v| v.as_array()) {
-                        let out: Vec<String> = arr
-                            .iter()
-                            .filter_map(|t| t.get("text").and_then(|v| v.as_str()).map(str::to_string))
-                            .collect();
-                        if out.len() == texts.len() {
-                            return json_ok(json!({ "success": true, "translations": out }));
+    // Every provider below translates FROM English, so an English (or
+    // missing) target is the identity — answer without any network calls.
+    let target_base = target.split(['-', '_']).next().unwrap_or("");
+    if target_base.is_empty() || target_base.eq_ignore_ascii_case("en") {
+        return json_ok(json!({ "success": true, "translations": texts }));
+    }
+
+    // Blank lines pass through untouched (they also keep the joined gtx
+    // batch aligned — an empty line has no segment to align to), cached
+    // lines are served from memory, and each distinct missing line is
+    // queued for the providers exactly once (song choruses repeat a lot).
+    let mut translations: Vec<String> = texts.clone();
+    let mut pending: Vec<String> = Vec::new();
+    let mut pending_index: HashMap<String, usize> = HashMap::new();
+    for (idx, text) in texts.iter().enumerate() {
+        if text.trim().is_empty() {
+            continue;
+        }
+        if let Some(cached) = i18n_cache_get(&i18n_cache_key(&target, text)) {
+            translations[idx] = cached;
+        } else if !pending_index.contains_key(text) {
+            pending_index.insert(text.clone(), pending.len());
+            pending.push(text.clone());
+        }
+    }
+    if pending.is_empty() {
+        return json_ok(json!({ "success": true, "translations": translations }));
+    }
+
+    let translated_pending: Vec<String> = 'chain: {
+        // 1) DeepL, when the user supplied a key. Free keys (…:fx) hit the free tier.
+        if !api_key.is_empty() {
+            let url = if api_key.ends_with(":fx") {
+                "https://api-free.deepl.com/v2/translate"
+            } else {
+                "https://api.deepl.com/v2/translate"
+            };
+            let mut params: Vec<(String, String)> = pending.iter().map(|t| ("text".to_string(), t.clone())).collect();
+            params.push(("target_lang".to_string(), deepl_code(&target)));
+            params.push(("source_lang".to_string(), "EN".to_string()));
+            let client = http_client(&state);
+            match client
+                .post(url)
+                .header("Authorization", format!("DeepL-Auth-Key {api_key}"))
+                .form(&params)
+                .send()
+                .await
+            {
+                Ok(resp) => match resp.json::<Value>().await {
+                    Ok(json) => {
+                        if let Some(arr) = json.get("translations").and_then(|v| v.as_array()) {
+                            let out: Vec<String> = arr
+                                .iter()
+                                .filter_map(|t| t.get("text").and_then(|v| v.as_str()).map(str::to_string))
+                                .collect();
+                            if out.len() == pending.len() {
+                                break 'chain out;
+                            }
                         }
                     }
-                }
+                    Err(_) => {}
+                },
                 Err(_) => {}
-            },
-            Err(_) => {}
+            }
+            // DeepL failed or misaligned; fall through to Google.
         }
-        // DeepL failed or misaligned; fall through to Google.
-    }
 
-    // 2) Google's Chrome dictionary endpoint. It takes a batch of `q`
-    // parameters and keeps working when gtx throttles the client IP.
-    if let Some(translations) = clients5_translate_batch(http_client(&state), &target, &texts).await {
-        return json_ok(json!({ "success": true, "translations": translations }));
-    }
-
-    // 3) Google gtx (works when quota isn't throttled).
-    if let Some(translations) = google_translate_batch(&state, &target, &texts).await {
-        return json_ok(json!({ "success": true, "translations": translations }));
-    }
-
-    // 4) Last resort: MyMemory per line. Slow (roundtrip per string) but works
-    // even when Google refuses the IP.
-    let client = http_client(&state);
-    let target = target.clone();
-    let tasks: Vec<_> = texts
-        .iter()
-        .map(|text| {
-            let text = text.clone();
-            let client = client.clone();
-            let target = target.clone();
-            async move { mymemory_translate(client, target, text).await }
-        })
-        .collect();
-    let mut out: Vec<String> = Vec::with_capacity(texts.len());
-    for translated in futures_util::stream::iter(tasks)
-        .buffered(8)
-        .collect::<Vec<_>>()
+        // 2) Google's Chrome dictionary endpoint. It takes a batch of q
+        // parameters and keeps working when gtx throttles the client IP.
+        // Capped overall so a hanging endpoint cannot stall the chain.
+        if let Ok(Some(translated)) = tokio::time::timeout(
+            Duration::from_secs(20),
+            clients5_translate_batch(&state, &target, &pending),
+        )
         .await
-    {
-        match translated {
-            Some(text) => out.push(text),
-            None => return json_ok(json!({ "success": false, "error": "Translation failed" })),
+        {
+            break 'chain translated;
+        }
+
+        // 3) Google gtx (works when quota isn't throttled).
+        if let Some(translated) = google_translate_batch(&state, &target, &pending).await {
+            break 'chain translated;
+        }
+
+        // 4) Last resort: MyMemory per line. Failures degrade to the
+        // original line instead of failing the whole batch after waiting
+        // on every provider's timeouts in sequence.
+        let client = http_client(&state);
+        let target = target.clone();
+        let tasks: Vec<_> = pending
+            .iter()
+            .map(|text| {
+                let text = text.clone();
+                let client = client.clone();
+                let target = target.clone();
+                async move { mymemory_translate(client, target, text).await }
+            })
+            .collect();
+        let fanout = futures_util::stream::iter(tasks).buffered(8).collect::<Vec<_>>();
+        match tokio::time::timeout(Duration::from_secs(25), fanout).await {
+            Ok(results) => pending
+                .iter()
+                .zip(results.iter())
+                .map(|(original, translated)| translated.clone().unwrap_or_else(|| original.clone()))
+                .collect(),
+            Err(_) => pending.clone(),
+        }
+    };
+
+    for (idx, text) in pending.iter().enumerate() {
+        i18n_cache_put(i18n_cache_key(&target, text), translated_pending[idx].clone());
+    }
+    for (idx, text) in texts.iter().enumerate() {
+        if text.trim().is_empty() {
+            continue;
+        }
+        if let Some(&pending_idx) = pending_index.get(text) {
+            translations[idx] = translated_pending[pending_idx].clone();
         }
     }
-    json_ok(json!({ "success": true, "translations": out }))
+    json_ok(json!({ "success": true, "translations": translations }))
 }
 
 // ------------------------------------------------------------------ stubs

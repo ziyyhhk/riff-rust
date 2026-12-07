@@ -1488,12 +1488,38 @@ pub async fn hot(state: &Shared, _query: &HashMap<String, String>) -> Value {
 
 // --------------------------------------------------------------- artist
 
+/// Forgiving artist-name equality for Deezer search results: case, extra
+/// whitespace, "- Topic"/VEVO suffixes and "feat." collaborations must not
+/// hide the right artist (e.g. query "JAWNY" vs Deezer's "Jawny").
+fn artist_names_match(candidate: &str, target: &str) -> bool {
+    let target_key = normalize_artist(target);
+    if target_key.is_empty() {
+        return false;
+    }
+    if normalize_artist(candidate) == target_key {
+        return true;
+    }
+    // Any collaborator token may be the queried artist
+    // ("Someone & JAWNY", "JAWNY feat. X").
+    candidate
+        .split(|c: char| c == ',' || c == ';' || c == '&' || c == '/')
+        .any(|part| normalize_artist(part) == target_key)
+}
+
+/// Album ids emitted to the renderer. The `/api/albums/tracks` handler
+/// strips a leading "dz-" and reads the rest as a numeric Deezer album id,
+/// so ids must be "dz-{numeric}" — the old "dz-album-{numeric}" produced
+/// "/album/album-{id}/tracks" requests that always failed.
+fn deezer_album_id(id: u64) -> String {
+    format!("dz-{id}")
+}
+
 pub async fn artist(state: &Shared, query: &HashMap<String, String>) -> Value {
     let name = match query.get("name") {
         Some(n) if !n.trim().is_empty() => n.trim().to_string(),
         _ => return json!({ "success": false, "error": "Missing artist name" }),
     };
-    let cache_key = format!("disc:artist:{name}");
+    let cache_key = format!("disc:artist:{}", normalize_artist(&name));
     if let Some(cached) = cache_get(&state.stream_cache, &cache_key, Duration::from_secs(24 * 60 * 60)) {
         return json!({ "success": true, "artist": cached });
     }
@@ -1510,7 +1536,7 @@ pub async fn artist(state: &Shared, query: &HashMap<String, String>) -> Value {
                     .and_then(|d| d.as_array())
                     .and_then(|items| {
                         items.iter().find(|item| {
-                            item.get("name").and_then(|v| v.as_str()).map(|n| n.eq_ignore_ascii_case(&name)).unwrap_or(false)
+                            item.get("name").and_then(|v| v.as_str()).map(|n| artist_names_match(n, &name)).unwrap_or(false)
                         })
                         .or_else(|| items.first())
                         .and_then(|a| a.get("id").and_then(|v| v.as_u64()))
@@ -1582,7 +1608,7 @@ pub async fn artist(state: &Shared, query: &HashMap<String, String>) -> Value {
                         .unwrap_or("");
                     let record_type = item.get("record_type").and_then(|v| v.as_str()).unwrap_or("album").to_string();
                     albums.push(json!({
-                        "id": format!("dz-album-{}", item.get("id").and_then(|v| v.as_u64()).unwrap_or(0)),
+                        "id": deezer_album_id(item.get("id").and_then(|v| v.as_u64()).unwrap_or(0)),
                         "title": title,
                         "artist": name,
                         "cover": rank_cover,
@@ -1653,4 +1679,30 @@ pub async fn artist(state: &Shared, query: &HashMap<String, String>) -> Value {
     });
     cache_put(&state.stream_cache, cache_key.clone(), artist_obj.clone(), 35, Duration::from_secs(24 * 60 * 60));
     json!({ "success": true, "artist": artist_obj })
+}
+
+#[cfg(test)]
+mod artist_tests {
+    use super::{artist_names_match, deezer_album_id};
+
+    #[test]
+    fn artist_match_is_case_and_whitespace_tolerant() {
+        assert!(artist_names_match("Jawny", "JAWNY"));
+        assert!(artist_names_match("  jawny  ", "Jawny"));
+        assert!(artist_names_match("JAWNY - Topic", "jawny"));
+        assert!(artist_names_match("JAWNY feat. Someone", "jawny"));
+        assert!(artist_names_match("Someone & JAWNY", "Jawny"));
+        assert!(!artist_names_match("Someone Else", "JAWNY"));
+        assert!(!artist_names_match("", "JAWNY"));
+        assert!(!artist_names_match("Jawny", ""));
+    }
+
+    #[test]
+    fn deezer_album_id_round_trips_through_dz_prefix() {
+        let id = deezer_album_id(302127);
+        assert_eq!(id, "dz-302127");
+        // Mirrors server::album_tracks, which strips "dz-" and reads the
+        // remainder as the numeric Deezer album id.
+        assert_eq!(id.strip_prefix("dz-"), Some("302127"));
+    }
 }

@@ -1065,7 +1065,12 @@ window.HomeCache = HomeCache;
         } else {
           const thumb = document.createElement('div');
           thumb.className = 'sh-thumb' + (entry.kind === 'artist' ? ' round' : '');
-          const resolvedThumb = entry.thumb || (entry.track ? getTrackThumbUrl(entry.track) : '') || (entry.track && entry.track.id && !/^(cand_|dz_|it_|sp_|ym_)/i.test(entry.track.id) ? `https://i.ytimg.com/vi/${entry.track.id}/hqdefault.jpg` : '');
+          const thumbCands = [];
+          const seenThumb = new Set();
+          const pushThumbCand = (u) => { if (u && !seenThumb.has(u)) { seenThumb.add(u); thumbCands.push(u); } };
+          pushThumbCand(entry.thumb);
+          if (entry.track) getTrackThumbCandidates(entry.track).forEach(pushThumbCand);
+          const resolvedThumb = thumbCands[0] || '';
           const fallbackSvg = entry.kind === 'artist'
             ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M12 2.25a5.25 5.25 0 100 10.5 5.25 5.25 0 000-10.5zm-7.5 16.5a7.5 7.5 0 0115 0v.75a.75.75 0 01-.75.75h-13.5a.75.75 0 01-.75-.75v-.75z" clip-rule="evenodd"/></svg>'
             : '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M19.5 3.75v11.25a3.75 3.75 0 11-2.25-3.435V6.75h-9v10.5A3.75 3.75 0 116 13.815V3a.75.75 0 01.75-.75h12a.75.75 0 01.75.75z"/></svg>';
@@ -1073,8 +1078,8 @@ window.HomeCache = HomeCache;
           if (resolvedThumb) {
             const img = document.createElement('img');
             img.alt = '';
+            attachCoverCandidates(img, thumbCands, 'remove');
             img.src = resolvedThumb;
-            img.onerror = () => img.remove();
             thumb.appendChild(img);
           }
           row.appendChild(thumb);
@@ -2404,13 +2409,14 @@ window.HomeCache = HomeCache;
           albumMap.set(albName, {
             name: albName,
             artist: t.artist || '',
-            cover: t.cover || t.thumbnail || '',
+            cover: getTrackThumbUrl(t),
             tracks: []
           });
         }
         const albObj = albumMap.get(albName);
-        if (!albObj.cover && (t.cover || t.thumbnail)) {
-          albObj.cover = t.cover || t.thumbnail;
+        if (!albObj.cover) {
+          const derived = getTrackThumbUrl(t);
+          if (derived) albObj.cover = derived;
         }
         albObj.tracks.push(t);
       });
@@ -2432,7 +2438,7 @@ window.HomeCache = HomeCache;
                 <div class="search-album-fallback" style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;background:var(--md-sys-color-surface-container-high);">
                   <svg width="48" height="48" viewBox="0 0 24 24" fill="currentColor" style="color:var(--md-sys-color-outline);opacity:0.65;"><circle cx="12" cy="12" r="10" fill="currentColor"/></svg>
                 </div>
-                ${alb.cover ? `<img class="search-album-cover" src="${escapeHtml(alb.cover)}" alt="${escapeHtml(alb.name)}" loading="lazy" onerror="this.remove()" />` : ''}
+                ${alb.cover ? `<img class="search-album-cover" src="${escapeHtml(alb.cover)}" alt="${escapeHtml(alb.name)}" loading="lazy" data-cover-candidates="${escapeHtml(coverCandidatesAttr(getAlbumCoverCandidates(alb)))}" data-cover-fail="remove" />` : ''}
               </div>
               <div class="search-album-info">
                 <span class="search-album-title" title="${escapeHtml(alb.name)}">${escapeHtml(alb.name)}</span>
@@ -2661,7 +2667,12 @@ window.HomeCache = HomeCache;
 
   function extractYouTubeVideoId(track) {
     if (!track) return null;
-    const fields = [track.id, track.videoId, track.resolvedYtId, track.url, track.file, track.path];
+    const fields = [
+      track.videoId, track.youtubeId, track.ytId, track.video_id,
+      track.resolvedYtId, track.id, track.cleanId,
+      track.url, track.webpage_url, track.link, track.permalink,
+      track.file, track.path, track.filePath,
+    ];
     const isRejected = (id) => /^\d+$/.test(id) || /^local_[0-9a-f]+$/i.test(id);
     const scan = (text, re) => {
       re.lastIndex = 0;
@@ -2686,19 +2697,206 @@ window.HomeCache = HomeCache;
       const id = scan(String(field), segmentRe);
       if (id) return id;
     }
+    // Last resort: ids separated by '_' or ':' (riff_<id>_mp3, yt:<id>).
+    // '_' is a valid id char, so this runs only after the strict scans.
+    const sepRe = /(?:^|[-_:\\/])([A-Za-z0-9_-]{11})(?=$|[-_:\\/.])/g;
+    for (const field of fields) {
+      if (field === null || field === undefined) continue;
+      const id = scan(String(field), sepRe);
+      if (id) return id;
+    }
     return null;
   }
 
-  function getTrackThumbUrl(track) {
+  // Extract a usable image URL string from the many shapes cover fields take
+  // in the wild: plain string, {url}/{src} object, or an array of either.
+  function thumbUrlFromValue(value, out, reverse) {
+    if (value === null || value === undefined) return;
+    if (Array.isArray(value)) {
+      const items = reverse ? value.slice().reverse() : value;
+      for (const item of items) thumbUrlFromValue(item, out, false);
+      return;
+    }
+    if (typeof value === 'object') {
+      thumbUrlFromValue(value.url || value.src || value.href || '', out, false);
+      return;
+    }
+    const s = String(value).trim();
+    if (s) out.push(s.startsWith('//') ? 'https:' + s : s);
+  }
+
+  function pushThumbCandidates(out, seen, value, reverse) {
+    const tmp = [];
+    thumbUrlFromValue(value, tmp, reverse);
+    for (const u of tmp) {
+      if (u && !seen.has(u)) {
+        seen.add(u);
+        out.push(u);
+      }
+    }
+  }
+
+  function localCoverAssetUrl(track) {
+    const cp = track && track.coverPath;
+    if (!cp || typeof cp !== 'string' || !cp.trim()) return '';
+    const s = cp.trim();
+    if (/^(https?:|data:|blob:|asset:|file:)/i.test(s)) return s;
+    try {
+      if (typeof window !== 'undefined' && window && window.electronAPI && typeof window.electronAPI.toAssetUrl === 'function') {
+        return window.electronAPI.toAssetUrl(s) || s;
+      }
+    } catch (_) {}
+    return s;
+  }
+
+  function localThumbnailEndpointUrl(track) {
     if (!track) return '';
-    const o = getTrackArt(track).cover;
-    if (o) return proxiedThumb(o, track);
-    if (track.localThumbnail) return track.localThumbnail;
-    const base = track.thumbnail || track.cover || track.image || track.artworkUrl || '';
-    if (base) return proxiedThumb(base, track);
+    const platform = String(track.platform || '').toLowerCase();
+    const isLocalish = platform === 'local' || platform === 'download' || track.isLocal === true || track.isCached === true || !!track.coverPath;
+    if (!isLocalish) return '';
+    const id = String(track.cleanId || track.id || '').trim();
+    if (!id) return '';
+    const port = (typeof state !== 'undefined' && state && state.serverPort) || 38472;
+    return `http://127.0.0.1:${port}/api/local-thumbnail?id=${encodeURIComponent(id)}`;
+  }
+
+  // Ordered, deduped cover candidates for a track. getTrackThumbUrl() is
+  // candidates[0] for back-compat; renderers that can chain should use the
+  // full list so a dead/expired first URL (e.g. a maxresdefault 404 or a
+  // stale lh3 link) falls through to the YouTube thumbnail instead of blank.
+  function getTrackThumbCandidates(track) {
+    if (!track || typeof track !== 'object') return [];
+    const out = [];
+    const seen = new Set();
+    try {
+      if (typeof getTrackArt === 'function') pushThumbCandidates(out, seen, getTrackArt(track).cover);
+    } catch (_) {}
+    pushThumbCandidates(out, seen, track.localThumbnail);
+    pushThumbCandidates(out, seen, localCoverAssetUrl(track));
+    const fields = ['thumbnail', 'cover', 'image', 'artworkUrl', 'artwork', 'thumb', 'coverUrl', 'imageUrl', 'thumbnailUrl', 'poster', 'albumArt'];
+    for (const f of fields) pushThumbCandidates(out, seen, track[f]);
+    // yt-dlp/YTM thumbnail lists run small->large; try the largest first.
+    pushThumbCandidates(out, seen, track.thumbnails, true);
     const ytId = extractYouTubeVideoId(track);
-    if (ytId) return `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
-    return '';
+    if (ytId) {
+      pushThumbCandidates(out, seen, `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`);
+      pushThumbCandidates(out, seen, `https://i.ytimg.com/vi/${ytId}/mqdefault.jpg`);
+    }
+    pushThumbCandidates(out, seen, localThumbnailEndpointUrl(track));
+    return out.slice(0, 10);
+  }
+
+  // Cover candidates for an album/playlist-shaped object: its own
+  // cover/thumbnail fields first, then grid covers, then the first tracks
+  // that yield art (scanning past coverless tracks instead of giving up on
+  // the first one).
+  function getAlbumCoverCandidates(album) {
+    if (!album || typeof album !== 'object') return [];
+    const out = [];
+    const seen = new Set();
+    pushThumbCandidates(out, seen, album.cover);
+    pushThumbCandidates(out, seen, album.thumbnail);
+    pushThumbCandidates(out, seen, album.image);
+    pushThumbCandidates(out, seen, album.artworkUrl);
+    pushThumbCandidates(out, seen, album.artwork);
+    pushThumbCandidates(out, seen, album.thumbnails, true);
+    pushThumbCandidates(out, seen, album.gridCovers);
+    const tracks = Array.isArray(album.tracks) ? album.tracks : (Array.isArray(album._tracks) ? album._tracks : []);
+    for (const t of tracks) {
+      if (out.length >= 12) break;
+      if (!t) continue;
+      for (const u of getTrackThumbCandidates(t)) {
+        if (!seen.has(u)) {
+          seen.add(u);
+          out.push(u);
+          if (out.length >= 12) break;
+        }
+      }
+    }
+    return out.slice(0, 12);
+  }
+
+  function getTrackThumbUrl(track) {
+    const cands = getTrackThumbCandidates(track);
+    return cands.length ? proxiedThumb(cands[0], track) : '';
+  }
+
+  function coverCandidatesAttr(candidates) {
+    const list = (Array.isArray(candidates) ? candidates : []).filter((u) => typeof u === 'string' && u);
+    return encodeURIComponent(JSON.stringify(list));
+  }
+
+  // Advance an <img> to its next cover candidate. Returns false once the
+  // list is exhausted (dataset.coverDone is set so retries are no-ops).
+  function advanceCoverImg(img, list) {
+    if (!img || !Array.isArray(list)) return false;
+    if (!img.dataset) img.dataset = {};
+    if (img.dataset.coverDone === '1') return false;
+    let idx = parseInt(img.dataset.coverIdx || '0', 10);
+    if (isNaN(idx) || idx < 0) idx = 0;
+    for (let i = idx + 1; i < list.length; i++) {
+      if (list[i] && list[i] !== img.src) {
+        img.dataset.coverIdx = String(i);
+        img.src = list[i];
+        return true;
+      }
+    }
+    img.dataset.coverDone = '1';
+    return false;
+  }
+
+  // Shared onerror chain for inline <img data-cover-candidates="..."> tags:
+  // walk the candidate list, then apply data-cover-fail ("hide" default,
+  // "remove" to drop the element as several legacy sites did).
+  function coverImgError(img) {
+    if (!img || !img.dataset || img.dataset.coverDone === '1') return;
+    let list = [];
+    try { list = JSON.parse(decodeURIComponent(img.dataset.coverCandidates || '')); } catch (_) { list = []; }
+    if (!Array.isArray(list)) list = [];
+    if (advanceCoverImg(img, list)) return;
+    if (img.dataset.coverFail === 'remove' && typeof img.remove === 'function') img.remove();
+    else if (img.style) img.style.display = 'none';
+  }
+
+  // Attach the chain to a DOM-created img without a per-element listener
+  // (the capture-phase handler below does the work). Returns the deduped list.
+  function attachCoverCandidates(img, candidates, failMode) {
+    if (!img) return [];
+    const list = [];
+    const seen = new Set();
+    for (const u of (Array.isArray(candidates) ? candidates : [])) {
+      if (typeof u === 'string' && u && !seen.has(u)) {
+        seen.add(u);
+        list.push(u);
+      }
+    }
+    if (!img.dataset) img.dataset = {};
+    img.dataset.coverCandidates = coverCandidatesAttr(list);
+    img.dataset.coverIdx = '0';
+    delete img.dataset.coverDone;
+    if (failMode) img.dataset.coverFail = failMode;
+    return list;
+  }
+
+  if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
+    const alreadyBound = typeof window !== 'undefined' && window && window._riffCoverImgBound;
+    if (!alreadyBound) {
+      if (typeof window !== 'undefined' && window) window._riffCoverImgBound = true;
+      document.addEventListener('error', (e) => {
+        const t = e && e.target;
+        if (t && t.tagName === 'IMG' && t.dataset && t.dataset.coverCandidates && t.dataset.coverBound !== '1') {
+          coverImgError(t);
+        }
+      }, true);
+    }
+  }
+  if (typeof window !== 'undefined' && window) {
+    window.getTrackThumbCandidates = getTrackThumbCandidates;
+    window.getAlbumCoverCandidates = getAlbumCoverCandidates;
+    window.coverImgError = coverImgError;
+    window.attachCoverCandidates = attachCoverCandidates;
+    window.advanceCoverImg = advanceCoverImg;
+    window.coverCandidatesAttr = coverCandidatesAttr;
   }
 
 
@@ -2707,57 +2905,30 @@ window.HomeCache = HomeCache;
     container.innerHTML = '';
     container.classList.add('playlist-cover-art');
 
-    function renderFallback() {
-      container.innerHTML = '';
-      container.classList.remove('cover-single', 'cover-empty');
-      const tracks = (playlist && playlist.tracks) ? playlist.tracks : [];
-      let firstThumb = null;
-      for (const t of tracks) {
-        const src = getTrackThumbUrl(t);
-        if (src) {
-          firstThumb = src;
-          break;
-        }
-      }
-
-      if (firstThumb) {
-        container.classList.add('cover-single');
-        const img = document.createElement('img');
-        img.className = 'cover-single-img';
-        img.src = firstThumb;
-        img.alt = '';
-        img.loading = 'lazy';
-        img.style.objectFit = 'cover';
-        img.onerror = () => {
-          container.classList.remove('cover-single');
-          container.classList.add('cover-empty');
-          container.innerHTML = `<svg width="${Math.round(size * 0.45)}" height="${Math.round(size * 0.45)}" viewBox="0 0 24 24" fill="currentColor"><path fill="currentColor" d="M13.75 2C13.75 1.58579 13.4142 1.25 13 1.25C12.5858 1.25 12.25 1.58579 12.25 2V14.5359C11.4003 13.7384 10.2572 13.25 9 13.25C6.37665 13.25 4.25 15.3766 4.25 18C4.25 20.6234 6.37665 22.75 9 22.75C11.6234 22.75 13.75 20.6234 13.75 18V6.243C14.9875 7.77225 16.8795 8.75 19 8.75C19.4142 8.75 19.75 8.41421 19.75 8C19.75 7.58579 19.4142 7.25 19 7.25C16.1005 7.25 13.75 4.8995 13.75 2Z"/></svg>`;
-        };
-        container.appendChild(img);
-      } else {
-        container.classList.add('cover-empty');
-        container.innerHTML = `
-          <svg width="${Math.round(size * 0.45)}" height="${Math.round(size * 0.45)}" viewBox="0 0 24 24" fill="currentColor"><path fill="currentColor" d="M13.75 2C13.75 1.58579 13.4142 1.25 13 1.25C12.5858 1.25 12.25 1.58579 12.25 2V14.5359C11.4003 13.7384 10.2572 13.25 9 13.25C6.37665 13.25 4.25 15.3766 4.25 18C4.25 20.6234 6.37665 22.75 9 22.75C11.6234 22.75 13.75 20.6234 13.75 18V6.243C14.9875 7.77225 16.8795 8.75 19 8.75C19.4142 8.75 19.75 8.41421 19.75 8C19.75 7.58579 19.4142 7.25 19 7.25C16.1005 7.25 13.75 4.8995 13.75 2Z"/></svg>
-        `;
-      }
+    function renderEmpty() {
+      container.classList.remove('cover-single');
+      container.classList.add('cover-empty');
+      container.innerHTML = `<svg width="${Math.round(size * 0.45)}" height="${Math.round(size * 0.45)}" viewBox="0 0 24 24" fill="currentColor"><path fill="currentColor" d="M13.75 2C13.75 1.58579 13.4142 1.25 13 1.25C12.5858 1.25 12.25 1.58579 12.25 2V14.5359C11.4003 13.7384 10.2572 13.25 9 13.25C6.37665 13.25 4.25 15.3766 4.25 18C4.25 20.6234 6.37665 22.75 9 22.75C11.6234 22.75 13.75 20.6234 13.75 18V6.243C14.9875 7.77225 16.8795 8.75 19 8.75C19.4142 8.75 19.75 8.41421 19.75 8C19.75 7.58579 19.4142 7.25 19 7.25C16.1005 7.25 13.75 4.8995 13.75 2Z"/></svg>`;
     }
 
-    if (playlist && playlist.cover && typeof playlist.cover === 'string' && playlist.cover.trim()) {
-      container.classList.add('cover-single');
-      const img = document.createElement('img');
-      img.className = 'cover-single-img';
-      img.src = playlist.cover.trim();
-      img.alt = '';
-      img.loading = 'lazy';
-      img.style.objectFit = 'cover';
-      img.onerror = () => {
-        renderFallback();
-      };
-      container.appendChild(img);
+    const candidates = getAlbumCoverCandidates(playlist || {});
+    if (!candidates.length) {
+      renderEmpty();
       return;
     }
-
-    renderFallback();
+    container.classList.add('cover-single');
+    const img = document.createElement('img');
+    img.className = 'cover-single-img';
+    img.alt = '';
+    img.loading = 'lazy';
+    img.style.objectFit = 'cover';
+    attachCoverCandidates(img, candidates, 'hide');
+    img.dataset.coverBound = '1';
+    img.addEventListener('error', () => {
+      if (!advanceCoverImg(img, candidates)) renderEmpty();
+    });
+    img.src = candidates[0];
+    container.appendChild(img);
   }
 
   var FOLDER_STORAGE_KEY = typeof PLAYLIST_FOLDERS_KEY !== 'undefined' ? PLAYLIST_FOLDERS_KEY : 'riff_playlist_folders';
@@ -5959,9 +6130,11 @@ window.HomeCache = HomeCache;
 
     updateTrimmerUI();
 
-    if (track.thumbnail) {
+    const previewCands = getTrackThumbCandidates(track);
+    if (previewCands.length) {
       if (el.downloadPreviewThumb) {
-        el.downloadPreviewThumb.src = track.thumbnail;
+        attachCoverCandidates(el.downloadPreviewThumb, previewCands, 'hide');
+        el.downloadPreviewThumb.src = previewCands[0];
         el.downloadPreviewThumb.style.display = 'block';
       }
       if (el.downloadPreviewFallback) el.downloadPreviewFallback.style.display = 'none';
@@ -8591,10 +8764,11 @@ window.HomeCache = HomeCache;
       row.title = `${tr.title || 'Untitled'} • ${tr.artist || 'Unknown artist'}`;
       row.dataset.canonicalId = getTrackCanonicalId(tr);
       if (!forceAnim) row.classList.add('no-sb-anim');
-      const thumb = typeof getTrackThumbUrl === 'function' ? getTrackThumbUrl(tr) : (tr.thumbnail || tr.cover || '');
+      const thumbCands = typeof getTrackThumbCandidates === 'function' ? getTrackThumbCandidates(tr) : [];
+      const thumb = thumbCands[0] || '';
       row.innerHTML = `
         <div class="sb-lib-cover">
-          ${thumb ? `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" onerror="this.style.display='none'">` : '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path fill="currentColor" d="M13.75 2C13.75 1.58579 13.4142 1.25 13 1.25C12.5858 1.25 12.25 1.58579 12.25 2V14.5359C11.4003 13.7384 10.2572 13.25 9 13.25C6.37665 13.25 4.25 15.3766 4.25 18C4.25 20.6234 6.37665 22.75 9 22.75C11.6234 22.75 13.75 20.6234 13.75 18V6.243C14.9875 7.77225 16.8795 8.75 19 8.75C19.4142 8.75 19.75 8.41421 19.75 8C19.75 7.58579 19.4142 7.25 19 7.25C16.1005 7.25 13.75 4.8995 13.75 2Z"/></svg>'}
+          ${thumb ? `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" data-cover-candidates="${escapeHtml(coverCandidatesAttr(thumbCands))}" data-cover-fail="hide">` : '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path fill="currentColor" d="M13.75 2C13.75 1.58579 13.4142 1.25 13 1.25C12.5858 1.25 12.25 1.58579 12.25 2V14.5359C11.4003 13.7384 10.2572 13.25 9 13.25C6.37665 13.25 4.25 15.3766 4.25 18C4.25 20.6234 6.37665 22.75 9 22.75C11.6234 22.75 13.75 20.6234 13.75 18V6.243C14.9875 7.77225 16.8795 8.75 19 8.75C19.4142 8.75 19.75 8.41421 19.75 8C19.75 7.58579 19.4142 7.25 19 7.25C16.1005 7.25 13.75 4.8995 13.75 2Z"/></svg>'}
         </div>
         <div class="sb-lib-info">
           <span class="sb-lib-title">${escapeHtml(tr.title || 'Untitled')}</span>
@@ -8850,9 +9024,11 @@ window.HomeCache = HomeCache;
           row.className = 'sb-lib-row';
           if (!forceAnim) row.classList.add('no-sb-anim');
           row.title = `${alb.title || 'Album'}${alb.artist ? ' • ' + alb.artist : ''}`;
+          const albCands = getAlbumCoverCandidates(alb);
+          const albCover = albCands[0] || '';
           row.innerHTML = `
             <div class="sb-lib-cover">
-              ${alb.cover ? `<img src="${escapeHtml(alb.cover)}" alt="" loading="lazy" onerror="this.style.display='none'">` : '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path fill="currentColor" fill-rule="evenodd" d="M4.92893 19.0711C8.83418 22.9763 15.1658 22.9763 19.0711 19.0711C22.9763 15.1658 22.9763 8.83418 19.0711 4.92893C15.1658 1.02369 8.83418 1.02369 4.92893 4.92893C1.02369 8.83418 1.02369 15.1658 4.92893 19.0711ZM17.1265 6.87348C16.8336 6.58058 16.3588 6.58058 16.0659 6.87348C15.773 7.16637 15.773 7.64124 16.0659 7.93414C18.3114 10.1797 18.3114 13.8203 16.0659 16.0659C15.773 16.3588 15.773 16.8336 16.0659 17.1265C16.3588 17.4194 16.8336 17.4194 17.1265 17.1265C19.9578 14.2952 19.9578 9.70478 17.1265 6.87348ZM9.34835 9.34835C10.8128 7.88388 13.1872 7.88388 14.6517 9.34835C16.1161 10.8128 16.1161 13.1872 14.6517 14.6517C13.1872 16.1161 10.8128 16.1161 9.34835 14.6517C7.88388 13.1872 7.88388 10.8128 9.34835 9.34835ZM10.409 10.409C11.2877 9.53033 12.7123 9.53033 13.591 10.409C14.4697 11.2877 14.4697 12.7123 13.591 13.591C12.7123 14.4697 11.2877 14.4697 10.409 13.591C9.53033 12.7123 9.53033 11.2877 10.409 10.409ZM7.93414 7.93414C8.22703 7.64124 8.22703 7.16637 7.93414 6.87348C7.64124 6.58058 7.16637 6.58058 6.87348 6.87348C4.04217 9.70478 4.04217 14.2952 6.87348 17.1265C7.16637 17.4194 7.64124 17.4194 7.93414 17.1265C8.22703 16.8336 8.22703 16.3588 7.93414 16.0659C5.68862 13.8203 5.68862 10.1797 7.93414 7.93414Z" clip-rule="evenodd"/></svg>'}
+              ${albCover ? `<img src="${escapeHtml(albCover)}" alt="" loading="lazy" data-cover-candidates="${escapeHtml(coverCandidatesAttr(albCands))}" data-cover-fail="hide">` : '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path fill="currentColor" fill-rule="evenodd" d="M4.92893 19.0711C8.83418 22.9763 15.1658 22.9763 19.0711 19.0711C22.9763 15.1658 22.9763 8.83418 19.0711 4.92893C15.1658 1.02369 8.83418 1.02369 4.92893 4.92893C1.02369 8.83418 1.02369 15.1658 4.92893 19.0711ZM17.1265 6.87348C16.8336 6.58058 16.3588 6.58058 16.0659 6.87348C15.773 7.16637 15.773 7.64124 16.0659 7.93414C18.3114 10.1797 18.3114 13.8203 16.0659 16.0659C15.773 16.3588 15.773 16.8336 16.0659 17.1265C16.3588 17.4194 16.8336 17.4194 17.1265 17.1265C19.9578 14.2952 19.9578 9.70478 17.1265 6.87348ZM9.34835 9.34835C10.8128 7.88388 13.1872 7.88388 14.6517 9.34835C16.1161 10.8128 16.1161 13.1872 14.6517 14.6517C13.1872 16.1161 10.8128 16.1161 9.34835 14.6517C7.88388 13.1872 7.88388 10.8128 9.34835 9.34835ZM10.409 10.409C11.2877 9.53033 12.7123 9.53033 13.591 10.409C14.4697 11.2877 14.4697 12.7123 13.591 13.591C12.7123 14.4697 11.2877 14.4697 10.409 13.591C9.53033 12.7123 9.53033 11.2877 10.409 10.409ZM7.93414 7.93414C8.22703 7.64124 8.22703 7.16637 7.93414 6.87348C7.64124 6.58058 7.16637 6.58058 6.87348 6.87348C4.04217 9.70478 4.04217 14.2952 6.87348 17.1265C7.16637 17.4194 7.64124 17.4194 7.93414 17.1265C8.22703 16.8336 8.22703 16.3588 7.93414 16.0659C5.68862 13.8203 5.68862 10.1797 7.93414 7.93414Z" clip-rule="evenodd"/></svg>'}
             </div>
             <div class="sb-lib-info">
               <span class="sb-lib-title">${escapeHtml(alb.title || 'Album')}</span>
@@ -9046,33 +9222,21 @@ window.HomeCache = HomeCache;
       plCard.title = `${pl.name || 'Untitled'} (${cnt})`;
       plCard.dataset.playlistId = pl.id;
 
-      let trackCover = '';
-      if (pl && Array.isArray(pl.tracks)) {
-        for (const tr of pl.tracks) {
-          const src = getTrackThumbUrl(tr);
-          if (src) {
-            trackCover = src;
-            break;
-          }
-        }
-      }
-      const plCover = (pl && typeof pl.cover === 'string' && pl.cover.trim()) ? pl.cover.trim() : trackCover;
+      const plCoverCands = getAlbumCoverCandidates(pl || {});
+      const plCover = plCoverCands[0] || '';
 
       const coverDiv = document.createElement('div');
       coverDiv.className = 'sp-card-cover';
       if (plCover) {
         const img = document.createElement('img');
-        img.src = plCover;
         img.alt = pl.name || '';
         img.loading = 'lazy';
-        img.onerror = () => {
-          if (trackCover && img.src !== trackCover && !img.dataset.triedTrack) {
-            img.dataset.triedTrack = '1';
-            img.src = trackCover;
-          } else {
-            coverDiv.innerHTML = emptyPlNoteSvg;
-          }
-        };
+        attachCoverCandidates(img, plCoverCands, 'hide');
+        img.dataset.coverBound = '1';
+        img.addEventListener('error', () => {
+          if (!advanceCoverImg(img, plCoverCands)) coverDiv.innerHTML = emptyPlNoteSvg;
+        });
+        img.src = plCover;
         coverDiv.appendChild(img);
       } else {
         coverDiv.innerHTML = emptyPlNoteSvg;
@@ -9106,10 +9270,11 @@ window.HomeCache = HomeCache;
       trCard.role = 'button';
       trCard.tabIndex = 0;
       trCard.title = `${tr.title || 'Untitled'} • ${tr.artist || 'Unknown artist'}`;
-      const thumb = typeof getTrackThumbUrl === 'function' ? getTrackThumbUrl(tr) : (tr.thumbnail || tr.cover || '');
+      const thumbCands = typeof getTrackThumbCandidates === 'function' ? getTrackThumbCandidates(tr) : [];
+      const thumb = thumbCands[0] || '';
       trCard.innerHTML = `
         <div class="sp-card-cover">
-          ${thumb ? `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" onerror="this.style.display='none'">` : '<div class="sp-card-cover-empty"><svg viewBox="0 0 24 24" fill="currentColor"><path fill="currentColor" d="M13.75 2C13.75 1.58579 13.4142 1.25 13 1.25C12.5858 1.25 12.25 1.58579 12.25 2V14.5359C11.4003 13.7384 10.2572 13.25 9 13.25C6.37665 13.25 4.25 15.3766 4.25 18C4.25 20.6234 6.37665 22.75 9 22.75C11.6234 22.75 13.75 20.6234 13.75 18V6.243C14.9875 7.77225 16.8795 8.75 19 8.75C19.4142 8.75 19.75 8.41421 19.75 8C19.75 7.58579 19.4142 7.25 19 7.25C16.1005 7.25 13.75 4.8995 13.75 2Z"/></svg></div>'}
+          ${thumb ? `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" data-cover-candidates="${escapeHtml(coverCandidatesAttr(thumbCands))}" data-cover-fail="hide">` : '<div class="sp-card-cover-empty"><svg viewBox="0 0 24 24" fill="currentColor"><path fill="currentColor" d="M13.75 2C13.75 1.58579 13.4142 1.25 13 1.25C12.5858 1.25 12.25 1.58579 12.25 2V14.5359C11.4003 13.7384 10.2572 13.25 9 13.25C6.37665 13.25 4.25 15.3766 4.25 18C4.25 20.6234 6.37665 22.75 9 22.75C11.6234 22.75 13.75 20.6234 13.75 18V6.243C14.9875 7.77225 16.8795 8.75 19 8.75C19.4142 8.75 19.75 8.41421 19.75 8C19.75 7.58579 19.4142 7.25 19 7.25C16.1005 7.25 13.75 4.8995 13.75 2Z"/></svg></div>'}
         </div>
         <div class="sp-card-title sp-fade">${escapeHtml(tr.title || 'Untitled')}</div>
         <div class="sp-card-sub sp-fade">${isPinnedTrack ? pinBadgeSvg : ''}${escapeHtml(tr.artist || 'Unknown artist')}</div>
@@ -9135,9 +9300,11 @@ window.HomeCache = HomeCache;
       albCard.tabIndex = 0;
       const sub = [alb.type || 'Album', alb.artist || ''].filter(Boolean).join(' · ');
       albCard.title = `${alb.title || 'Album'}${alb.artist ? ' • ' + alb.artist : ''}`;
+      const albCands = getAlbumCoverCandidates(alb);
+      const albCover = albCands[0] || '';
       albCard.innerHTML = `
         <div class="sp-card-cover">
-          ${alb.cover ? `<img src="${escapeHtml(alb.cover)}" alt="${escapeHtml(alb.title || '')}" loading="lazy" onerror="this.style.display='none'">` : '<div class="sp-card-cover-empty"><svg viewBox="0 0 24 24" fill="currentColor"><path fill="currentColor" fill-rule="evenodd" d="M4.92893 19.0711C8.83418 22.9763 15.1658 22.9763 19.0711 19.0711C22.9763 15.1658 22.9763 8.83418 19.0711 4.92893C15.1658 1.02369 8.83418 1.02369 4.92893 4.92893C1.02369 8.83418 1.02369 15.1658 4.92893 19.0711ZM17.1265 6.87348C16.8336 6.58058 16.3588 6.58058 16.0659 6.87348C15.773 7.16637 15.773 7.64124 16.0659 7.93414C18.3114 10.1797 18.3114 13.8203 16.0659 16.0659C15.773 16.3588 15.773 16.8336 16.0659 17.1265C16.3588 17.4194 16.8336 17.4194 17.1265 17.1265C19.9578 14.2952 19.9578 9.70478 17.1265 6.87348ZM9.34835 9.34835C10.8128 7.88388 13.1872 7.88388 14.6517 9.34835C16.1161 10.8128 16.1161 13.1872 14.6517 14.6517C13.1872 16.1161 10.8128 16.1161 9.34835 14.6517C7.88388 13.1872 7.88388 10.8128 9.34835 9.34835ZM10.409 10.409C11.2877 9.53033 12.7123 9.53033 13.591 10.409C14.4697 11.2877 14.4697 12.7123 13.591 13.591C12.7123 14.4697 11.2877 14.4697 10.409 13.591C9.53033 12.7123 9.53033 11.2877 10.409 10.409ZM7.93414 7.93414C8.22703 7.64124 8.22703 7.16637 7.93414 6.87348C7.64124 6.58058 7.16637 6.58058 6.87348 6.87348C4.04217 9.70478 4.04217 14.2952 6.87348 17.1265C7.16637 17.4194 7.64124 17.4194 7.93414 17.1265C8.22703 16.8336 8.22703 16.3588 7.93414 16.0659C5.68862 13.8203 5.68862 10.1797 7.93414 7.93414Z" clip-rule="evenodd"/></svg></div>'}
+          ${albCover ? `<img src="${escapeHtml(albCover)}" alt="${escapeHtml(alb.title || '')}" loading="lazy" data-cover-candidates="${escapeHtml(coverCandidatesAttr(albCands))}" data-cover-fail="hide">` : '<div class="sp-card-cover-empty"><svg viewBox="0 0 24 24" fill="currentColor"><path fill="currentColor" fill-rule="evenodd" d="M4.92893 19.0711C8.83418 22.9763 15.1658 22.9763 19.0711 19.0711C22.9763 15.1658 22.9763 8.83418 19.0711 4.92893C15.1658 1.02369 8.83418 1.02369 4.92893 4.92893C1.02369 8.83418 1.02369 15.1658 4.92893 19.0711ZM17.1265 6.87348C16.8336 6.58058 16.3588 6.58058 16.0659 6.87348C15.773 7.16637 15.773 7.64124 16.0659 7.93414C18.3114 10.1797 18.3114 13.8203 16.0659 16.0659C15.773 16.3588 15.773 16.8336 16.0659 17.1265C16.3588 17.4194 16.8336 17.4194 17.1265 17.1265C19.9578 14.2952 19.9578 9.70478 17.1265 6.87348ZM9.34835 9.34835C10.8128 7.88388 13.1872 7.88388 14.6517 9.34835C16.1161 10.8128 16.1161 13.1872 14.6517 14.6517C13.1872 16.1161 10.8128 16.1161 9.34835 14.6517C7.88388 13.1872 7.88388 10.8128 9.34835 9.34835ZM10.409 10.409C11.2877 9.53033 12.7123 9.53033 13.591 10.409C14.4697 11.2877 14.4697 12.7123 13.591 13.591C12.7123 14.4697 11.2877 14.4697 10.409 13.591C9.53033 12.7123 9.53033 11.2877 10.409 10.409ZM7.93414 7.93414C8.22703 7.64124 8.22703 7.16637 7.93414 6.87348C7.64124 6.58058 7.16637 6.58058 6.87348 6.87348C4.04217 9.70478 4.04217 14.2952 6.87348 17.1265C7.16637 17.4194 7.64124 17.4194 7.93414 17.1265C8.22703 16.8336 8.22703 16.3588 7.93414 16.0659C5.68862 13.8203 5.68862 10.1797 7.93414 7.93414Z" clip-rule="evenodd"/></svg></div>'}
         </div>
         <div class="sp-card-title sp-fade">${escapeHtml(alb.title || 'Album')}</div>
         <div class="sp-card-sub sp-fade">${escapeHtml(sub)}</div>

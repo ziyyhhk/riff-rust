@@ -3113,6 +3113,11 @@ window.updateLyricsBadge = updateLyricsBadge;
   }
 
 
+  // Song+language keys with a translation request already in flight, so a
+  // double click / track-load re-entry coalesces into the pending request
+  // instead of firing parallel duplicates.
+  var lyricsTranslationInFlight = new Map();
+
   async function fetchAndApplyTranslation() {
     if (!state.currentTrack || !state.syncedLyrics || state.syncedLyrics.length === 0) return;
     const track = state.currentTrack;
@@ -3126,21 +3131,40 @@ window.updateLyricsBadge = updateLyricsBadge;
       if (typeof layoutLyricsCascade === 'function') layoutLyricsCascade(state.lastActiveLyricIdx, true);
       return;
     }
+    if (lyricsTranslationInFlight.has(cacheKey)) return;
 
-    const texts = state.syncedLyrics.map(l => l.text);
+    // Translate each distinct non-blank line once (choruses repeat a lot),
+    // then expand back to the original line order. Blank lines keep their
+    // original text and never reach the provider, which also keeps the
+    // batched response aligned.
+    const lines = state.syncedLyrics.map(l => l.text || '');
+    const uniqueTexts = [];
+    const seenTexts = new Set();
+    for (const text of lines) {
+      if (text.trim() && !seenTexts.has(text)) {
+        seenTexts.add(text);
+        uniqueTexts.push(text);
+      }
+    }
+    if (uniqueTexts.length === 0) return;
+
+    lyricsTranslationInFlight.set(cacheKey, true);
     try {
       const deeplKey = localStorage.getItem('riff_deepl_api_key') || '';
-      const res = await fetch(`http://127.0.0.1:${state.serverPort}/api/translate`, {
+      const res = await fetch(`http://127.0.0.1:${state.serverPort}/api/i18n-batch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ texts, targetLang: lang, apiKey: deeplKey })
+        body: JSON.stringify({ target: lang, texts: uniqueTexts, apiKey: deeplKey }),
+        signal: AbortSignal.timeout(20000)
       });
       const data = await res.json();
-      if (data && data.success && Array.isArray(data.translations)) {
-        lyricsTranslationCache.set(cacheKey, data.translations);
+      if (data && data.success && Array.isArray(data.translations) && data.translations.length === uniqueTexts.length) {
+        const translatedByText = new Map(uniqueTexts.map((text, i) => [text, data.translations[i]]));
+        const translations = lines.map(text => (translatedByText.has(text) ? translatedByText.get(text) : text));
+        lyricsTranslationCache.set(cacheKey, translations);
         const curKey = `${(state.currentTrack && state.currentTrack.title) || ''}|${(state.currentTrack && state.currentTrack.artist) || ''}|${state.trLang || 'en'}`.toLowerCase();
         if (curKey === cacheKey && state.trActive) {
-          state.currentTranslations = data.translations;
+          state.currentTranslations = translations;
           renderLyricsView();
           if (el.nativeAudio) updateSyncedLyricsHighlight(el.nativeAudio.currentTime || 0);
           if (typeof layoutLyricsCascade === 'function') layoutLyricsCascade(state.lastActiveLyricIdx, true);
@@ -3148,6 +3172,8 @@ window.updateLyricsBadge = updateLyricsBadge;
       }
     } catch (e) {
       console.error('Translation error:', e);
+    } finally {
+      lyricsTranslationInFlight.delete(cacheKey);
     }
   }
 

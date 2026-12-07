@@ -1763,6 +1763,7 @@ window.verifyAndApplyPromocode = verifyAndApplyPromocode;
     localStorage.setItem('riff_hq_enabled', '0');
     updateHqRouting();
     localStorage.setItem('riff_audio_normalize', '0');
+    if (typeof window.riffSyncNormalizeWatcher === 'function') window.riffSyncNormalizeWatcher();
     const toggleNorm = document.getElementById('toggle-normalize');
     if (toggleNorm) toggleNorm.classList.remove('active');
     if (typeof resetLevelWatcher === 'function') resetLevelWatcher();
@@ -1809,6 +1810,7 @@ window.verifyAndApplyPromocode = verifyAndApplyPromocode;
       const active = !toggleNormalize.classList.contains('active');
       toggleNormalize.classList.toggle('active', active);
       localStorage.setItem('riff_audio_normalize', active ? '1' : '0');
+      if (typeof window.riffSyncNormalizeWatcher === 'function') window.riffSyncNormalizeWatcher();
       if (!active) resetLevelWatcher();
     });
   }

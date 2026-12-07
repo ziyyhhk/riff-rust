@@ -1034,7 +1034,33 @@ fn store_storage_shadow(state: &Shared, data: &serde_json::Value) {
 pub fn flush_storage_shadow(state: &Shared) {
     if let Ok(guard) = state.storage_shadow.lock() {
         if let Some(data) = guard.clone() {
-            let _ = util::write_json_file(&util::storage_path(), &data);
+            let _ = write_storage_atomic(&data);
+        }
+    }
+}
+
+/// Write storage.json atomically (tmp file + rename) so a power loss or
+/// reboot mid-write can never truncate it to `{}` — that empty snapshot is
+/// what used to boot the renderer with no playlists at all. Falls back to a
+/// direct write if the rename is refused (e.g. the destination is briefly
+/// locked by an antivirus scanner).
+fn write_storage_atomic(data: &serde_json::Value) -> bool {
+    let path = util::storage_path();
+    let text = serde_json::to_string_pretty(data).unwrap_or_else(|_| "{}".into());
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    let _ = fs::create_dir_all(parent);
+    let tmp = path.with_file_name("storage.json.tmp");
+    if fs::write(&tmp, &text).is_err() {
+        return false;
+    }
+    match fs::rename(&tmp, &path) {
+        Ok(()) => true,
+        Err(_) => {
+            let direct = fs::write(&path, &text).is_ok();
+            let _ = fs::remove_file(&tmp);
+            direct
         }
     }
 }
@@ -1042,13 +1068,13 @@ pub fn flush_storage_shadow(state: &Shared) {
 #[tauri::command]
 pub fn storage_save_batch(data: serde_json::Value, state: State<'_, Shared>) -> bool {
     store_storage_shadow(state.inner(), &data);
-    util::write_json_file(&util::storage_path(), &data)
+    write_storage_atomic(&data)
 }
 
 #[tauri::command]
 pub fn storage_save_sync(data: serde_json::Value, state: State<'_, Shared>) -> bool {
     store_storage_shadow(state.inner(), &data);
-    util::write_json_file(&util::storage_path(), &data)
+    write_storage_atomic(&data)
 }
 
 #[tauri::command]

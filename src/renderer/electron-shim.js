@@ -301,8 +301,11 @@
 
     // --- storage (synchronous, served from the boot snapshot) ---
     storageInitSync: () => boot.storage || {},
-    storageSaveSync: (data) => { invoke('storage_save_batch', { data }); },
-    storageSaveBatch: (data) => { invoke('storage_save_batch', { data }); },
+    // Return the invoke promise: fire-and-forget here meant quit/logout
+    // flushes raced process exit and could lose the last storage.json write
+    // (e.g. a playlist addition) silently.
+    storageSaveSync: (data) => invoke('storage_save_batch', { data }),
+    storageSaveBatch: (data) => invoke('storage_save_batch', { data }),
 
     // --- web cache ---
     readCacheFile: () => invoke('read_cache_file'),

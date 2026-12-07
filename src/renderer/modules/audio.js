@@ -312,10 +312,14 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
     applyTrackRenames(track);
     const customArt = typeof getTrackArt === 'function' ? getTrackArt(track) : null;
     const isHttpUrl = (u) => typeof u === 'string' && (u.startsWith('http://') || u.startsWith('https://')) && !u.includes('127.0.0.1');
+    const chainThumb = (typeof window !== 'undefined' && typeof window.getTrackThumbCandidates === 'function')
+      ? (window.getTrackThumbCandidates(track).find((u) => isHttpUrl(u)) || '')
+      : '';
     let rpcThumb = '';
     if (customArt && isHttpUrl(customArt.cover)) rpcThumb = customArt.cover;
     else if (isHttpUrl(track.thumbnail)) rpcThumb = track.thumbnail;
     else if (isHttpUrl(track.cover)) rpcThumb = track.cover;
+    else if (chainThumb) rpcThumb = chainThumb;
     const shareUrl = buildRiffShareUrl(track, '', '', 500);
     const curSec = (el.nativeAudio && Number.isFinite(el.nativeAudio.currentTime)) ? el.nativeAudio.currentTime : 0;
     window.electronAPI.discordRpcUpdate({
@@ -560,22 +564,31 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
   }
 
   var levelAvgDb = -120;
+  var normalizeWatchTimer = null;
   function normalizeEnabled() { return localStorage.getItem('riff_audio_normalize') === '1'; }
   function resetLevelWatcher() { levelAvgDb = -120; if (audioEngine && audioEngine.setNormalizeGainDb) audioEngine.setNormalizeGainDb(0); }
-  setInterval(() => {
-    const audio = el.nativeAudio;
-    if (!audioEngine || !audioEngine.getLevelDb || !audio || audio.paused || !state.isPlaying) return;
-    const db = audioEngine.getLevelDb();
-    if (normalizeEnabled()) {
+  function stopNormalizeWatcher() {
+    if (normalizeWatchTimer) { clearInterval(normalizeWatchTimer); normalizeWatchTimer = null; }
+  }
+  function startNormalizeWatcher() {
+    if (normalizeWatchTimer) return;
+    normalizeWatchTimer = setInterval(() => {
+      const audio = el.nativeAudio;
+      if (!audioEngine || !audioEngine.getLevelDb || !audio || audio.paused || !state.isPlaying || document.hidden) return;
+      const db = audioEngine.getLevelDb();
       if (db > -50) {
         levelAvgDb = levelAvgDb <= -120 ? db : levelAvgDb + (db - levelAvgDb) * 0.05;
         const gainDb = Math.max(-9, Math.min(9, -17 - levelAvgDb));
         audioEngine.setNormalizeGainDb(gainDb);
       }
-    } else if (levelAvgDb > -120) {
-      resetLevelWatcher();
-    }
-  }, 100);
+    }, 100);
+  }
+  function syncNormalizeWatcher() {
+    if (normalizeEnabled()) startNormalizeWatcher();
+    else { stopNormalizeWatcher(); if (levelAvgDb > -120) resetLevelWatcher(); }
+  }
+  window.riffSyncNormalizeWatcher = syncNormalizeWatcher;
+  syncNormalizeWatcher();
 
 
   var lastfmState = {
@@ -841,7 +854,7 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
         title: track.title || '',
         artist: track.artist || '',
         duration: Number(track.duration) || 0,
-        thumbnail: track.thumbnail || track.cover || '',
+        thumbnail: track.thumbnail || track.cover || ((typeof window !== 'undefined' && typeof window.getTrackThumbCandidates === 'function') ? (window.getTrackThumbCandidates(track).find((u) => typeof u === 'string' && (u.startsWith('http://') || u.startsWith('https://'))) || '') : ''),
         sourceMeta: track._sourceMeta || null,
         rawStreamUrl: rawStreamUrl,
         shouldCache: Boolean(shouldCache && rawStreamUrl)
@@ -4196,7 +4209,7 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
           id: cid,
           title: chosen.title || track.title,
           artist: chosen.artist || track.artist,
-          thumbnail: chosen.thumbnail || chosen.cover || '',
+          thumbnail: chosen.thumbnail || chosen.cover || ((typeof window !== 'undefined' && typeof window.getTrackThumbCandidates === 'function') ? (window.getTrackThumbCandidates(chosen).find((u) => typeof u === 'string' && (u.startsWith('http://') || u.startsWith('https://'))) || '') : ''),
           platform: chosen.platform,
           url: chosen.url || ''
         };
@@ -4905,7 +4918,15 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
 
         if (lastfmState.pollTimer) clearInterval(lastfmState.pollTimer);
         const token = data.token;
+        let pollAttempts = 0;
         lastfmState.pollTimer = setInterval(async () => {
+          pollAttempts++;
+          if (pollAttempts > 120) {
+            clearInterval(lastfmState.pollTimer);
+            lastfmState.pollTimer = null;
+            if (statusEl) statusEl.textContent = 'Authorization timed out. Please try connecting again.';
+            return;
+          }
           try {
             const sRes = await fetch(`http://127.0.0.1:${port}/api/lastfm/session`, {
               method: 'POST',
@@ -5663,8 +5684,8 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
     }
 
     const refresh = (animateSwitch = false) => {
-      syncAutoplaySwitch();
       if (!panel.classList.contains('open')) return;
+      syncAutoplaySwitch();
       const sig = currentSignature();
       if (sig === signature && !animateSwitch) return;
       signature = sig;
@@ -5701,7 +5722,10 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
       });
     });
     window.addEventListener('resize', updateTabLine);
-    setInterval(() => refresh(false), 700);
+    setInterval(() => {
+      if (document.hidden || !panel.classList.contains('open')) return;
+      refresh(false);
+    }, 700);
     localStorage.removeItem('riff_queue_panel_open');
   }
 

@@ -8981,6 +8981,7 @@ body.perf [class*="mesh"], body.perf #mesh-gradient, body.perf .bg-mesh-layer, b
 body.perf .m3-dropdown-menu, body.perf .m3-dropdown.open .m3-dropdown-menu { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: var(--md-sys-color-surface-container-high-solid, #28292C) !important; transition: none !important; }
 body.unfocused *, body.unfocused *::before, body.unfocused *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 body.unfocused [class*="mesh"], body.unfocused #mesh-gradient, body.unfocused .bg-mesh-layer { animation-play-state: paused !important; }
+body.unfocused .cover-container.spinning, body.app-paused .cover-container.spinning, body.perf .cover-container.spinning { animation-play-state: paused !important; }
 body:not(.is-playing) .bg-mesh-layer, .modal-backdrop.hidden .mesh-preview-bg { animation-play-state: paused !important; }
 body.unfocused .m3-dropdown-menu, body.unfocused .m3-dropdown.open .m3-dropdown-menu { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: var(--md-sys-color-surface-container-high-solid, #28292C) !important; }
 body.app-paused *,
