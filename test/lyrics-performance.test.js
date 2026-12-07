@@ -68,3 +68,9 @@ test('Braccato letter wave is disabled through the theme string', () => {
   assert.ok(view.includes("tvkBraccatoEl.theme || ''"), 'an existing theme string must be preserved');
   assert.ok(view.includes('_riffBraccatoLetterWaveOff'), 'a per-element guard must prevent duplicate appends');
 });
+
+test('fullscreen translation text stays readable next to the original line', () => {
+  const declarations = declarationsFor('.tv-karaoke-content .lyric-translation');
+  assert.ok(declarations.includes('font-size: 0.8em;'), 'fullscreen translation must be 0.8em of the line size');
+  assert.ok(!declarations.includes('font-size: 0.55em;'), 'the old tiny 0.55em fullscreen translation size must be gone');
+});
