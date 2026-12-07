@@ -3237,13 +3237,17 @@ async fn clients5_translate_batch(
         match result {
             Some(translated) => {
                 any_success = true;
-                out[start..start + translated.len()].copy_from_slice(&translated);
+                for (offset, text) in translated.iter().enumerate() {
+                    out[start + offset] = text.clone();
+                }
             }
             None => {
                 let end = usize::min(start + 24, texts.len());
                 if let Some(gtx) = google_translate_batch(state, target, &texts[start..end]).await {
                     any_success = true;
-                    out[start..start + gtx.len()].copy_from_slice(&gtx);
+                    for (offset, text) in gtx.iter().enumerate() {
+                        out[start + offset] = text.clone();
+                    }
                 }
             }
         }
